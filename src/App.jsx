@@ -10,8 +10,8 @@ const STORAGE_KEYS = {
 };
 
 const DEFAULT_PROFILE = {
-  name: 'Khánh',
-  birthDate: '1999-06-15',
+  name: 'Kiên',
+  birthDate: '1999-06-03',
   monthlyBudget: 80000,
   currency: '¥',
 };
