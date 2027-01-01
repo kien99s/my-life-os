@@ -54,7 +54,12 @@ const calcAgeAndBirthday = (birthDateStr) => {
   if (nextBday < todayMid) nextBday.setFullYear(today.getFullYear() + 1);
   const daysToBirthday = Math.round((nextBday - todayMid) / 86400000);
 
-  return { years: Math.max(0, years), months: Math.max(0, months), days: Math.max(0, days), daysToBirthday };
+  return {
+    years: Math.max(0, years),
+    months: Math.max(0, months),
+    days: Math.max(0, days),
+    daysToBirthday,
+  };
 };
 
 const daysSince = (startStr) => {
@@ -95,24 +100,27 @@ const readLocal = (key, fallback) => {
   }
 };
 
+const isTaskDone = (task) => Boolean(task?.done) || task?.status === 'done';
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const [dark, setDark] = useState(() => readLocal(STORAGE_KEYS.dark, false));
-  const [tab, setTab] = useState('overview'); // overview | stats | tasks | finance | schedule
+  const [tab, setTab] = useState('overview');
 
   const [profile, setProfile] = useState(() => readLocal(STORAGE_KEYS.profile, DEFAULT_PROFILE));
   const [editingProfile, setEditingProfile] = useState(false);
 
   const [milestones, setMilestones] = useState(() => readLocal(STORAGE_KEYS.milestones, DEFAULT_MILESTONES));
-  const [milestoneModal, setMilestoneModal] = useState(null); // null | { id?, title, emoji, startDate }
+  const [milestoneModal, setMilestoneModal] = useState(null);
 
   const [tasks, setTasks] = useState(() => readLocal(STORAGE_KEYS.tasks, []));
-  const [taskFilter, setTaskFilter] = useState('all'); // all | attention | today | upcoming
+  const [taskFilter, setTaskFilter] = useState('all');
   const [taskForm, setTaskForm] = useState({
     title: '',
     startDate: toYMD(),
@@ -130,7 +138,12 @@ export default function App() {
     date: toYMD(),
   });
 
-  // Auth listener
+  const pushNotice = (msg) => {
+    setNotice(msg);
+    window.clearTimeout(pushNotice._t);
+    pushNotice._t = window.setTimeout(() => setNotice(''), 2600);
+  };
+
   useEffect(() => {
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
@@ -147,7 +160,6 @@ export default function App() {
     };
   }, []);
 
-  // Sync localStorage + optional Supabase tables
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.dark, JSON.stringify(dark));
     document.documentElement.classList.toggle('dark', dark);
@@ -169,22 +181,30 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.expenses, JSON.stringify(expenses));
   }, [expenses]);
 
-  // Pull user data from Supabase if tables exist
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId) return;
 
     (async () => {
       const [tRes, eRes, mRes, pRes] = await Promise.all([
-        supabase.from('tasks').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
-        supabase.from('expenses').select('*').eq('user_id', userId).order('spent_at', { ascending: false }),
-        supabase.from('milestones').select('*').eq('user_id', userId),
+        supabase.from('tasks').select('*').eq('created_by', userId).order('created_at', { ascending: false }),
+        supabase.from('expenses').select('*').eq('created_by', userId).order('spent_at', { ascending: false }),
+        supabase.from('milestones').select('*').eq('created_by', userId),
         supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       ]);
 
       if (!tRes.error && tRes.data?.length) setTasks(tRes.data);
       if (!eRes.error && eRes.data?.length) setExpenses(eRes.data);
-      if (!mRes.error && mRes.data?.length) setMilestones(mRes.data);
+      if (!mRes.error && mRes.data?.length) {
+        setMilestones(
+          mRes.data.map((m) => ({
+            id: m.id,
+            title: m.title,
+            emoji: m.emoji || '✨',
+            startDate: m.start_date || m.startDate || toYMD(),
+          }))
+        );
+      }
       if (!pRes.error && pRes.data) {
         setProfile((prev) => ({
           ...prev,
@@ -197,14 +217,15 @@ export default function App() {
   }, [session?.user?.id]);
 
   const todayStr = toYMD();
-  const now = new Date();
-  const weeks = useMemo(() => getMonthWeeks(now.getFullYear(), now.getMonth()), [now]);
+  const monthKey = todayStr.slice(0, 7);
+  const [yearNum, monthNum] = monthKey.split('-').map(Number);
+
+  const weeks = useMemo(() => getMonthWeeks(yearNum, monthNum - 1), [yearNum, monthNum]);
   const ageInfo = useMemo(() => calcAgeAndBirthday(profile.birthDate), [profile.birthDate]);
 
   const monthExpenses = useMemo(() => {
-    const prefix = todayStr.slice(0, 7);
-    return expenses.filter((e) => (e.spent_at || e.date || '').startsWith(prefix));
-  }, [expenses, todayStr]);
+    return expenses.filter((e) => (e.spent_at || e.date || '').startsWith(monthKey));
+  }, [expenses, monthKey]);
 
   const weekTotals = useMemo(() => {
     return weeks.map((w) => {
@@ -218,18 +239,30 @@ export default function App() {
     });
   }, [weeks, monthExpenses]);
 
+  const filteredExpenses = useMemo(() => {
+    if (!selectedWeek) return monthExpenses;
+    const w = weeks.find((item) => item.id === selectedWeek);
+    if (!w) return monthExpenses;
+    return monthExpenses.filter((e) => {
+      const d = Number((e.spent_at || e.date || '').slice(8, 10));
+      return d >= w.startDay && d <= w.endDay;
+    });
+  }, [selectedWeek, weeks, monthExpenses]);
+
   const totalMonthSpend = useMemo(
     () => monthExpenses.reduce((acc, item) => acc + Number(item.amount || 0), 0),
     [monthExpenses]
   );
 
   const groupedTasks = useMemo(() => {
-    const active = tasks.filter((t) => !t.done);
+    const active = tasks.filter((t) => !isTaskDone(t));
     const attention = active.filter(
       (t) => (t.due_date && t.due_date <= todayStr) || t.priority === 'Cao'
     );
-    const today = active.filter((t) => t.start_date <= todayStr && (!t.due_date || t.due_date >= todayStr));
-    const upcoming = active.filter((t) => t.start_date > todayStr);
+    const today = active.filter(
+      (t) => (t.start_date || todayStr) <= todayStr && (!t.due_date || t.due_date >= todayStr)
+    );
+    const upcoming = active.filter((t) => (t.start_date || todayStr) > todayStr);
     return { attention, today, upcoming };
   }, [tasks, todayStr]);
 
@@ -253,33 +286,57 @@ export default function App() {
     await supabase.auth.signOut();
   };
 
+  const saveProfile = async () => {
+    setEditingProfile(false);
+    pushNotice('Đã lưu thông tin hồ sơ');
+    if (session?.user?.id) {
+      const { error } = await supabase.from('profiles').upsert({
+        id: session.user.id,
+        full_name: profile.name,
+        birth_date: profile.birthDate,
+        monthly_budget: Number(profile.monthlyBudget) || 0,
+      });
+      if (error) pushNotice(`Lỗi đồng bộ hồ sơ: ${error.message}`);
+    }
+  };
+
   const addTask = async (e) => {
     e.preventDefault();
     if (!taskForm.title.trim()) return;
     const payload = {
       id: crypto.randomUUID(),
-      user_id: session?.user?.id,
+      created_by: session?.user?.id,
       title: taskForm.title.trim(),
       start_date: taskForm.startDate || todayStr,
       due_date: taskForm.dueDate || taskForm.startDate || todayStr,
       priority: taskForm.priority,
-      note: taskForm.note.trim(),
+      notes: taskForm.note.trim(),
+      status: 'open',
       done: false,
       created_at: new Date().toISOString(),
     };
     setTasks((prev) => [payload, ...prev]);
     setTaskForm({ title: '', startDate: todayStr, dueDate: todayStr, priority: 'Cao', note: '' });
+    pushNotice('Đã thêm công việc');
 
     if (session?.user?.id) {
-      await supabase.from('tasks').insert(payload);
+      const { error } = await supabase.from('tasks').insert(payload);
+      if (error) pushNotice(`Lỗi lưu Supabase: ${error.message}`);
     }
   };
 
   const toggleTask = async (task) => {
-    const nextDone = !task.done;
-    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, done: nextDone } : t)));
+    const nextDone = !isTaskDone(task);
+    const nextStatus = nextDone ? 'done' : 'open';
+    setTasks((prev) =>
+      prev.map((t) => (t.id === task.id ? { ...t, done: nextDone, status: nextStatus } : t))
+    );
     if (session?.user?.id) {
-      await supabase.from('tasks').update({ done: nextDone }).eq('id', task.id);
+      const { error } = await supabase
+        .from('tasks')
+        .update({ done: nextDone, status: nextStatus })
+        .eq('id', task.id);
+      if (error) pushNotice(`Lỗi cập nhật: ${error.message}`);
     }
   };
 
@@ -289,7 +346,7 @@ export default function App() {
     if (!expenseForm.title.trim() || !amount) return;
     const payload = {
       id: crypto.randomUUID(),
-      user_id: session?.user?.id,
+      created_by: session?.user?.id,
       title: expenseForm.title.trim(),
       amount,
       category: expenseForm.category,
@@ -297,9 +354,11 @@ export default function App() {
     };
     setExpenses((prev) => [payload, ...prev]);
     setExpenseForm({ title: '', amount: '', category: 'Ăn uống', date: todayStr });
+    pushNotice('Đã ghi chi tiêu');
 
     if (session?.user?.id) {
-      await supabase.from('expenses').insert(payload);
+      const { error } = await supabase.from('expenses').insert(payload);
+      if (error) pushNotice(`Lỗi lưu chi tiêu: ${error.message}`);
     }
   };
 
@@ -308,7 +367,6 @@ export default function App() {
     if (!milestoneModal?.title?.trim()) return;
     const item = {
       id: milestoneModal.id || crypto.randomUUID(),
-      user_id: session?.user?.id,
       title: milestoneModal.title.trim(),
       emoji: milestoneModal.emoji || '✨',
       startDate: milestoneModal.startDate || todayStr,
@@ -318,9 +376,17 @@ export default function App() {
       return exists ? prev.map((m) => (m.id === item.id ? item : m)) : [...prev, item];
     });
     setMilestoneModal(null);
+    pushNotice('Đã lưu mốc đếm ngày');
 
     if (session?.user?.id) {
-      await supabase.from('milestones').upsert(item);
+      const { error } = await supabase.from('milestones').upsert({
+        id: item.id,
+        created_by: session.user.id,
+        title: item.title,
+        emoji: item.emoji,
+        start_date: item.startDate,
+      });
+      if (error) pushNotice(`Lỗi lưu mốc: ${error.message}`);
     }
   };
 
@@ -375,15 +441,14 @@ export default function App() {
       ? groupedTasks.today
       : taskFilter === 'upcoming'
       ? groupedTasks.upcoming
-      : tasks.filter((t) => !t.done);
+      : tasks.filter((t) => !isTaskDone(t));
 
   return (
     <div className={`min-h-screen w-full pb-24 transition-colors ${dark ? 'bg-slate-950 text-slate-100' : 'bg-white text-slate-900'}`}>
-      {/* Header gọn full viền */}
       <header className={`sticky top-0 z-20 flex items-center justify-between border-b px-4 py-3 backdrop-blur ${dark ? 'border-slate-800 bg-slate-950/90' : 'border-slate-100 bg-white/90'}`}>
         <div className="flex items-center gap-2">
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
-            {profile.name.slice(0, 1).toUpperCase()}
+            {(profile.name || 'K').slice(0, 1).toUpperCase()}
           </span>
           <span className="text-sm font-semibold">{profile.name}</span>
         </div>
@@ -403,10 +468,15 @@ export default function App() {
         </div>
       </header>
 
+      {notice && (
+        <div className="mx-4 mt-3 rounded-xl bg-slate-900 px-3 py-2 text-xs text-white">
+          {notice}
+        </div>
+      )}
+
       <main className="w-full px-4 py-4 space-y-5">
         {tab === 'overview' && (
           <>
-            {/* Thẻ tuổi + sinh nhật (bỏ "đã sống") */}
             <section className={`rounded-2xl border p-4 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200/80 bg-gradient-to-r from-indigo-50/70 via-white to-pink-50/70'}`}>
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -416,10 +486,10 @@ export default function App() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setEditingProfile((v) => !v)}
+                  onClick={() => (editingProfile ? saveProfile() : setEditingProfile(true))}
                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700"
                 >
-                  {editingProfile ? 'Xong' : 'Sửa'}
+                  {editingProfile ? 'Lưu' : 'Sửa'}
                 </button>
               </div>
               {editingProfile && (
@@ -447,7 +517,6 @@ export default function App() {
               )}
             </section>
 
-            {/* Vòng tròn đếm ngày đặc biệt */}
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Đếm ngày</h2>
@@ -475,7 +544,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Chi tiêu từng tuần đến hết tháng */}
             <section className={`rounded-2xl border p-4 space-y-3 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
               <div className="flex items-center justify-between">
                 <div>
@@ -517,9 +585,25 @@ export default function App() {
                   );
                 })}
               </div>
+              {selectedWeek && (
+                <div className="divide-y divide-slate-100 pt-1">
+                  {filteredExpenses.length === 0 ? (
+                    <p className="py-2 text-xs text-slate-500">Không có khoản chi nào trong tuần này.</p>
+                  ) : (
+                    filteredExpenses.map((e) => (
+                      <div key={e.id} className="flex items-center justify-between py-2 text-xs">
+                        <div>
+                          <span className="font-medium">{e.title}</span>
+                          <span className="ml-2 text-slate-500">{e.category} · {e.spent_at || e.date}</span>
+                        </div>
+                        <span className="font-semibold">-{profile.currency}{Number(e.amount).toLocaleString()}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </section>
 
-            {/* 3 nhóm việc: Chú ý thời hạn / Hôm nay / Dự kiến */}
             <section className={`rounded-2xl border p-4 space-y-3 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
               <div className="grid grid-cols-3 gap-2">
                 {[
@@ -547,7 +631,7 @@ export default function App() {
                       <label className="flex items-start gap-2.5 text-sm">
                         <input
                           type="checkbox"
-                          checked={Boolean(t.done)}
+                          checked={isTaskDone(t)}
                           onChange={() => toggleTask(t)}
                           className="mt-1 h-4 w-4 rounded border-slate-300"
                         />
@@ -556,6 +640,7 @@ export default function App() {
                           <div className="text-[11px] text-slate-500">
                             Bắt đầu: {t.start_date} · Hạn: {t.due_date}
                           </div>
+                          {t.notes && <div className="text-[11px] text-slate-400">{t.notes}</div>}
                         </div>
                       </label>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-700">
@@ -637,131 +722,35 @@ export default function App() {
                   <option>Thấp</option>
                 </select>
               </div>
+              <input
+                value={taskForm.note}
+                onChange={(e) => setTaskForm((f) => ({ ...f, note: e.target.value }))}
+                placeholder="Ghi chú ngắn (tùy chọn)"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+              />
               <button type="submit" className="w-full rounded-xl bg-indigo-600 py-2 text-sm font-medium text-white">
                 Lưu công việc
               </button>
             </form>
+
+            <div className={`rounded-2xl border p-4 divide-y divide-slate-100 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+              {tasks.length === 0 ? (
+                <p className="text-xs text-slate-500">Chưa có công việc nào.</p>
+              ) : (
+                tasks.map((t) => (
+                  <label key={t.id} className="flex items-center justify-between py-2.5 text-sm">
+                    <span className={`flex items-center gap-2 ${isTaskDone(t) ? 'line-through text-slate-400' : ''}`}>
+                      <input type="checkbox" checked={isTaskDone(t)} onChange={() => toggleTask(t)} />
+                      {t.title}
+                    </span>
+                    <span className="text-xs text-slate-500">{t.due_date}</span>
+                  </label>
+                ))
+              )}
+            </div>
           </section>
         )}
 
         {tab === 'finance' && (
           <section className="space-y-4">
-            <form onSubmit={addExpense} className={`rounded-2xl border p-4 space-y-2.5 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
-              <h2 className="text-sm font-semibold">Ghi chi tiêu</h2>
-              <input
-                value={expenseForm.title}
-                onChange={(e) => setExpenseForm((f) => ({ ...f, title: e.target.value }))}
-                placeholder="Khoản chi"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              />
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="number"
-                  value={expenseForm.amount}
-                  onChange={(e) => setExpenseForm((f) => ({ ...f, amount: e.target.value }))}
-                  placeholder="Số tiền"
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-                />
-                <input
-                  value={expenseForm.category}
-                  onChange={(e) => setExpenseForm((f) => ({ ...f, category: e.target.value }))}
-                  placeholder="Danh mục"
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-                />
-                <input
-                  type="date"
-                  value={expenseForm.date}
-                  onChange={(e) => setExpenseForm((f) => ({ ...f, date: e.target.value }))}
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-                />
-              </div>
-              <button type="submit" className="w-full rounded-xl bg-slate-900 py-2 text-sm font-medium text-white">
-                Thêm chi tiêu
-              </button>
-            </form>
-          </section>
-        )}
-
-        {tab === 'schedule' && (
-          <section className={`rounded-2xl border p-4 space-y-2 ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
-            <h2 className="text-base font-bold">Lịch trình</h2>
-            {tasks.length === 0 ? (
-              <p className="text-xs text-slate-500">Chưa có lịch trình nào.</p>
-            ) : (
-              tasks.map((t) => (
-                <div key={t.id} className="flex items-center justify-between border-b border-slate-100 py-2 text-xs">
-                  <span className="font-medium">{t.title}</span>
-                  <span className="text-slate-500">{t.start_date} → {t.due_date}</span>
-                </div>
-              ))
-            )}
-          </section>
-        )}
-      </main>
-
-      {/* Modal thêm/sửa vòng tròn đếm ngày */}
-      {milestoneModal && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-          <form onSubmit={saveMilestone} className="w-full max-w-sm rounded-2xl bg-white p-5 text-slate-900 space-y-3">
-            <h3 className="text-sm font-bold">Mốc đếm ngày</h3>
-            <div className="flex gap-2">
-              <input
-                value={milestoneModal.emoji}
-                onChange={(e) => setMilestoneModal((m) => ({ ...m, emoji: e.target.value }))}
-                className="w-16 rounded-xl border border-slate-300 px-2 py-2 text-center text-sm"
-              />
-              <input
-                value={milestoneModal.title}
-                onChange={(e) => setMilestoneModal((m) => ({ ...m, title: e.target.value }))}
-                placeholder="VD: Ở Nhật, Ngày yêu"
-                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <input
-              type="date"
-              value={milestoneModal.startDate}
-              onChange={(e) => setMilestoneModal((m) => ({ ...m, startDate: e.target.value }))}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-            />
-            <div className="flex justify-between gap-2 pt-1">
-              {milestoneModal.id ? (
-                <button type="button" onClick={() => deleteMilestone(milestoneModal.id)} className="text-xs text-rose-600">
-                  Xóa
-                </button>
-              ) : (
-                <span />
-              )}
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setMilestoneModal(null)} className="rounded-xl border px-3 py-1.5 text-xs">
-                  Hủy
-                </button>
-                <button type="submit" className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white">
-                  Lưu
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Bottom bar */}
-      <nav className={`fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 border-t py-2 text-[11px] ${dark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'}`}>
-        {[
-          { id: 'overview', label: 'Tổng quan' },
-          { id: 'stats', label: 'Thống kê' },
-          { id: 'tasks', label: 'Công việc' },
-          { id: 'finance', label: 'Tài chính' },
-          { id: 'schedule', label: 'Lịch trình' },
-        ].map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setTab(item.id)}
-            className={`py-1 font-medium ${tab === item.id ? 'text-indigo-600' : 'text-slate-500'}`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
-    </div>
-  );
-}
+            <form onSubmit={add
