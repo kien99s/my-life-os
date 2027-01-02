@@ -133,11 +133,21 @@ export default function App() {
     title: '',
     startDate: toYMD(),
     dueDate: toYMD(),
-    priority: 'Cao',
+    priority: 'high',
     note: '',
   });
-
+  const [taskSearch, setTaskSearch] = useState('');
+  const [taskStatusFilter, setTaskStatusFilter] = useState('all');
+  const [editingTask, setEditingTask] = useState(null);
+  const [workspaceId, setWorkspaceId] = useState(null);
   const [expenses, setExpenses] = useState(() => readLocal(STORAGE_KEYS.expenses, []));
+  const [incomes, setIncomes] = useState([]);
+const [incomeForm, setIncomeForm] = useState({
+  title: '',
+  amount: '',
+  category: 'Lương',
+  date: toYMD(),
+});
   const [events, setEvents] = useState([]);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(toYMD());
@@ -205,19 +215,47 @@ export default function App() {
     if (!userId) return;
 
     (async () => {
-      const [tRes, eRes, mRes, pRes, evRes] = await Promise.all([
-        supabase.from('tasks').select('*').eq('created_by', userId).order('created_at', { ascending: false }),
-        supabase.from('expenses').select('*').eq('user_id', userId).order('spent_at', { ascending: false }),
-        supabase.from('milestones').select('*').eq('created_by', userId),
-        supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
-        supabase.from('events').select('*').eq('created_by', userId).order('event_date', { ascending: true }),
-      ]);
+      const [tRes, eRes, mRes, pRes, evRes, wRes, iRes] = await Promise.all([
+  supabase.from('tasks').select('*').eq('created_by', userId).order('created_at', { ascending: false }),
 
+  supabase.from('expenses').select('*').eq('user_id', userId).order('spent_at', { ascending: false }),
+
+  supabase.from('milestones').select('*').eq('created_by', userId),
+
+  supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+
+  supabase.from('events').select('*').eq('created_by', userId).order('event_date', { ascending: true }),
+
+  supabase
+  .from('workspaces')
+  .select('id')
+  .eq('owner_id', userId)
+  .eq('is_personal', true)
+  .limit(1)
+  .maybeSingle(),
+
+  supabase.from('incomes').select('*').eq('user_id', userId).order('received_at', { ascending: false }),
+]);
+if (wRes.error) {
+  pushNotice(`Lỗi tải workspace: ${wRes.error.message}`);
+} else if (wRes.data?.id) {
+  setWorkspaceId(wRes.data.id);
+} else {
+  setWorkspaceId(null);
+  pushNotice('Không tìm thấy workspace cá nhân');
+}
       if (!tRes.error && tRes.data?.length) setTasks(tRes.data);
       if (eRes.error) {
   pushNotice(`Lỗi tải chi tiêu: ${eRes.error.message}`);
 } else {
   setExpenses(eRes.data || []);
+}
+if (iRes.error) {
+  console.error('Lỗi tải thu nhập:', iRes.error);
+  pushNotice(`Lỗi tải thu nhập: ${iRes.error.message}`);
+  setIncomes([]);
+} else {
+  setIncomes(Array.isArray(iRes.data) ? iRes.data : []);
 }
       if (!evRes.error) setEvents(evRes.data || []);
 
@@ -262,10 +300,113 @@ export default function App() {
         .sort((a, b) => (a.start_time || '').localeCompare(b.start_time || '')),
     [events, selectedDate]
   );
-
+const upcomingEvents = useMemo(
+  () =>
+    events
+      .filter((ev) => ev.event_date >= todayStr)
+      .sort(
+        (a, b) =>
+          a.event_date.localeCompare(b.event_date) ||
+          (a.start_time || '').localeCompare(b.start_time || '')
+      )
+      .slice(0, 5),
+  [events, todayStr]
+);
   const weeks = useMemo(() => getMonthWeeks(yearNum, monthNum - 1), [yearNum, monthNum]);
   const ageInfo = useMemo(() => calcAgeAndBirthday(profile.birthDate), [profile.birthDate]);
+const recentActivities = useMemo(() => {
+  const taskItems = tasks.map((task) => ({
+    id: `task-${task.id}`,
+    title: task.title,
+    type: 'task',
+    icon: '✅',
+    description: isTaskDone(task) ? 'Đã hoàn thành công việc' : 'Công việc',
+    createdAt: task.created_at,
+  }));
 
+  const expenseItems = expenses.map((expense) => ({
+    id: `expense-${expense.id}`,
+    title: expense.title,
+    type: 'expense',
+    icon: '💰',
+    description: `Chi tiêu ${Number(expense.amount).toLocaleString('ja-JP')} ¥`,
+    createdAt: expense.created_at || expense.spent_at,
+  }));
+
+  const eventItems = events.map((event) => ({
+    id: `event-${event.id}`,
+    title: event.title,
+    type: 'event',
+    icon: '📅',
+    description: `Sự kiện ngày ${event.event_date}`,
+    createdAt: event.created_at || event.event_date,
+  }));
+
+  return [...taskItems, ...expenseItems, ...eventItems]
+    .filter((item) => item.createdAt)
+    .sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() -
+        new Date(a.createdAt).getTime()
+    )
+    .slice(0, 6);
+}, [tasks, expenses, events]);
+const taskReminders = useMemo(() => {
+  const pendingTasks = tasks.filter((task) => !isTaskDone(task));
+
+  const overdue = pendingTasks.filter(
+    (task) => task.due_date && task.due_date < todayStr
+  );
+
+  const dueToday = pendingTasks.filter(
+    (task) => task.due_date === todayStr
+  );
+
+  const upcoming = pendingTasks.filter(
+    (task) => task.due_date && task.due_date > todayStr
+  );
+
+  return {
+    overdue,
+    dueToday,
+    upcoming: upcoming.sort((a, b) =>
+      a.due_date.localeCompare(b.due_date)
+    ),
+  };
+}, [tasks, todayStr]);
+const monthlyOverview = useMemo(() => {
+  const monthExpenses = expenses.filter((expense) => {
+    const date = expense.spent_at || expense.date || '';
+    return date.startsWith(monthKey);
+  });
+
+  const monthSpend = monthExpenses.reduce(
+    (sum, expense) => sum + Number(expense.amount || 0),
+    0
+  );
+
+  const budget = Number(profile.monthlyBudget || 0);
+
+  const completedThisMonth = tasks.filter((task) => {
+    const completed = isTaskDone(task);
+    const date = task.updated_at || task.created_at || '';
+    return completed && date.startsWith(monthKey);
+  }).length;
+
+  const eventsThisMonth = events.filter(
+    (event) => event.event_date?.startsWith(monthKey)
+  ).length;
+
+  return {
+    monthSpend,
+    budget,
+    budgetPercent: budget > 0
+      ? Math.min(Math.round((monthSpend / budget) * 100), 100)
+      : 0,
+    completedThisMonth,
+    eventsThisMonth,
+  };
+}, [expenses, tasks, events, profile.monthlyBudget, monthKey]);
   const monthExpenses = useMemo(
     () => expenses.filter((e) => (e.spent_at || e.date || '').startsWith(monthKey)),
     [expenses, monthKey]
@@ -297,11 +438,43 @@ export default function App() {
     () => monthExpenses.reduce((acc, item) => acc + Number(item.amount || 0), 0),
     [monthExpenses]
   );
+const monthIncomes = useMemo(() => {
+  return incomes.filter((item) => {
+    const date = item.received_at || '';
+    return date.startsWith(todayStr.slice(0, 7));
+  });
+}, [incomes, todayStr]);
+const weeklyIncomeTotals = useMemo(() => {
+  return weeks.map((w) => {
+    const sum = monthIncomes
+      .filter((item) => {
+        const d = Number((item.received_at || '').slice(8, 10));
+        return d >= w.startDay && d <= w.endDay;
+      })
+      .reduce((acc, item) => acc + Number(item.amount || 0), 0);
 
+    return { ...w, total: sum };
+  });
+}, [weeks, monthIncomes]);
+const totalMonthIncome = useMemo(
+  () =>
+    monthIncomes.reduce(
+      (acc, item) => acc + Number(item.amount || 0),
+      0
+    ),
+  [monthIncomes]
+);
+
+const monthlyBalance = totalMonthIncome - totalMonthSpend;
+
+const spendingRate =
+  totalMonthIncome > 0
+    ? Math.round((totalMonthSpend / totalMonthIncome) * 100)
+    : 0;
   const groupedTasks = useMemo(() => {
     const active = tasks.filter((t) => !isTaskDone(t));
     const attention = active.filter(
-      (t) => (t.due_date && t.due_date <= todayStr) || t.priority === 'Cao'
+      (t) => (t.due_date && t.due_date <= todayStr) || t.priority === 'high'
     );
     const today = active.filter(
       (t) => (t.start_date || todayStr) <= todayStr && (!t.due_date || t.due_date >= todayStr)
@@ -343,18 +516,39 @@ export default function App() {
       if (error) pushNotice(`Lỗi đồng bộ hồ sơ: ${error.message}`);
     }
   };
+const startEditTask = (task) => {
+  setEditingTask(task);
 
+  setTaskForm({
+    title: task.title || '',
+    startDate: task.start_date || todayStr,
+    dueDate: task.due_date || todayStr,
+    priority: task.priority || 'high',
+    note: task.notes || '',
+  });
+
+  setTab('tasks');
+
+  setTimeout(() => {
+    document.getElementById('task-form')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  }, 100);
+};
   const addTask = async (e) => {
     e.preventDefault();
     if (!taskForm.title.trim()) return;
 
     const userId = session?.user?.id;
+    console.log('USER ID ĐANG ĐĂNG NHẬP:', userId);
+    console.log('WORKSPACE RESPONSE:', wRes);
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
 
     const dbPayload = {
+      workspace_id: workspaceId,
       id,
-      ...(workspaceId ? { workspace_id: workspaceId } : {}),
       created_by: userId,
       title: taskForm.title.trim(),
       start_date: taskForm.startDate || todayStr,
@@ -362,6 +556,7 @@ export default function App() {
       priority: taskForm.priority,
       notes: taskForm.note.trim(),
       status: 'todo',
+      progress: 0,
       created_at: createdAt,
     };
 
@@ -371,7 +566,7 @@ export default function App() {
     };
 
     setTasks((prev) => [localPayload, ...prev]);
-    setTaskForm({ title: '', startDate: todayStr, dueDate: todayStr, priority: 'Cao', note: '' });
+    setTaskForm({ title: '', startDate: todayStr, dueDate: todayStr, priority: 'high', note: '' });
     pushNotice('Đã thêm công việc');
 
     if (userId) {
@@ -382,12 +577,115 @@ export default function App() {
       }
     }
   };
- const toggleTask = async (task) => {
-  const nextDone = !isTaskDone(task);
-  const nextStatus = nextDone ? 'done' : 'todo';
+ 
+const updateTask = async (e) => {
+  e.preventDefault();
+
+  if (!editingTask || !taskForm.title.trim()) return;
+
+  const userId = session?.user?.id;
+
+  if (!userId || !workspaceId) {
+    pushNotice('Không tìm thấy workspace cá nhân');
+    return;
+  }
+
+  const progress = Number(editingTask.progress ?? 0);
+
+  const payload = {
+    title: taskForm.title.trim(),
+    start_date: taskForm.startDate || todayStr,
+    due_date: taskForm.dueDate || taskForm.startDate || todayStr,
+    priority: taskForm.priority,
+    notes: taskForm.note.trim(),
+    progress,
+  };
+
+  const { data, error } = await supabase
+    .from('tasks')
+    .update(payload)
+    .eq('id', editingTask.id)
+    .eq('created_by', userId)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi cập nhật công việc: ${error.message}`);
+    return;
+  }
 
   setTasks((prev) =>
-    prev.map((t) => (t.id === task.id ? { ...t, done: nextDone, status: nextStatus } : t))
+    prev.map((t) =>
+      t.id === editingTask.id
+        ? { ...t, ...data, progress }
+        : t
+    )
+  );
+
+  setEditingTask(null);
+
+  setTaskForm({
+    title: '',
+    startDate: todayStr,
+    dueDate: todayStr,
+    priority: 'high',
+    note: '',
+  });
+
+  pushNotice(`Đã cập nhật công việc: ${progress}%`);
+};
+
+const deleteTask = async (task) => {
+  const confirmed = window.confirm(
+    `Bạn có chắc muốn xóa công việc "${task.title}" không?`
+  );
+
+  if (!confirmed) return;
+
+  const userId = session?.user?.id;
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  const { error } = await supabase
+    .from('tasks')
+    .delete()
+    .eq('id', task.id)
+    .eq('created_by', userId);
+
+  if (error) {
+    pushNotice(`Lỗi xóa công việc: ${error.message}`);
+    return;
+  }
+
+  setTasks((prev) => prev.filter((t) => t.id !== task.id));
+
+  if (editingTask?.id === task.id) {
+    setEditingTask(null);
+  }
+
+  pushNotice('Đã xóa công việc thành công');
+};
+ const toggleTask = async (task) => {
+  const currentStatus = task.status || (isTaskDone(task) ? 'done' : 'todo');
+
+  const nextStatus =
+    currentStatus === 'todo'
+      ? 'in_progress'
+      : currentStatus === 'in_progress'
+        ? 'done'
+        : 'todo';
+
+  const nextDone = nextStatus === 'done';
+
+  setTasks((prev) =>
+    prev.map((t) =>
+      t.id === task.id
+        ? { ...t, done: nextDone, status: nextStatus }
+        : t
+    )
   );
 
   if (session?.user?.id) {
@@ -399,10 +697,57 @@ export default function App() {
 
     if (error) {
       pushNotice(`Lỗi cập nhật: ${error.message}`);
+    } else {
+      pushNotice('Đã đổi trạng thái công việc');
     }
   }
 };
+const addIncome = async (e) => {
+  e.preventDefault();
 
+  const amount = Number(incomeForm.amount);
+  const userId = session?.user?.id;
+
+  if (!incomeForm.title.trim() || amount <= 0) {
+    pushNotice('Vui lòng nhập tên và số tiền thu nhập hợp lệ');
+    return;
+  }
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  const payload = {
+    user_id: userId,
+    title: incomeForm.title.trim(),
+    amount,
+    category: incomeForm.category || 'Khác',
+    received_at: incomeForm.date || todayStr,
+  };
+
+  const { data, error } = await supabase
+    .from('incomes')
+    .insert(payload)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi lưu thu nhập: ${error.message}`);
+    return;
+  }
+
+  setIncomes((prev) => [data, ...prev]);
+
+  setIncomeForm({
+    title: '',
+    amount: '',
+    category: 'Lương',
+    date: todayStr,
+  });
+
+  pushNotice('Đã lưu thu nhập thành công');
+};
  const addExpense = async (e) => {
   e.preventDefault();
 
@@ -665,6 +1010,16 @@ export default function App() {
       : taskFilter === 'upcoming'
       ? groupedTasks.upcoming
       : tasks.filter((t) => !isTaskDone(t));
+const completedTasks = tasks.filter(isTaskDone).length;
+const openTasks = tasks.length - completedTasks;
+
+const taskCompletionPct = tasks.length
+  ? Math.round(
+      tasks.reduce((total, task) => total + Number(task.progress ?? 0), 0) /
+        tasks.length
+    )
+  : 0;
+
 
   return (
     <div
@@ -816,7 +1171,159 @@ export default function App() {
                 </div>
               ))}
             </section>
+            {/* Task Progress */}
+            <section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold">Tiến độ công việc</h2>
+                  <p className="text-xs text-slate-500">Theo dõi mức độ hoàn thành</p>
+                </div>
+                <span className="text-xl font-extrabold text-indigo-500">
+                  {taskCompletionPct}%
+                </span>
+              </div>
 
+              <div className={`h-3 overflow-hidden rounded-full ${dark ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 transition-all"
+                  style={{ width: `${taskCompletionPct}%` }}
+                />
+              </div>
+
+              <div className="flex justify-between text-xs text-slate-500">
+                <span>✅ Hoàn thành: {completedTasks}</span>
+                <span>⏳ Còn lại: {openTasks}</span>
+              </div>
+            </section>
+            {/* Monthly Overview */}
+<section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+  <div>
+    <h2 className="text-sm font-bold">📊 Tổng quan tháng này</h2>
+    <p className="text-xs text-slate-500">
+      Tháng {monthNum}/{yearNum}
+    </p>
+  </div>
+
+  <div className="grid grid-cols-2 gap-3">
+    <div className="rounded-2xl bg-indigo-500/10 p-3">
+      <p className="text-xs text-slate-500">💰 Tổng chi tiêu</p>
+      <p className="mt-2 text-lg font-extrabold">
+        ¥{monthlyOverview.monthSpend.toLocaleString('ja-JP')}
+      </p>
+    </div>
+
+    <div className="rounded-2xl bg-emerald-500/10 p-3">
+      <p className="text-xs text-slate-500">🎯 Ngân sách</p>
+      <p className="mt-2 text-lg font-extrabold">
+        ¥{monthlyOverview.budget.toLocaleString('ja-JP')}
+      </p>
+    </div>
+
+    <div className="rounded-2xl bg-sky-500/10 p-3">
+      <p className="text-xs text-slate-500">✅ Công việc hoàn thành</p>
+      <p className="mt-2 text-lg font-extrabold">
+        {monthlyOverview.completedThisMonth}
+      </p>
+    </div>
+
+    <div className="rounded-2xl bg-amber-500/10 p-3">
+      <p className="text-xs text-slate-500">📅 Sự kiện tháng này</p>
+      <p className="mt-2 text-lg font-extrabold">
+        {monthlyOverview.eventsThisMonth}
+      </p>
+    </div>
+  </div>
+
+  <div className="space-y-2">
+    <div className="flex justify-between text-xs">
+      <span className="text-slate-500">Mức sử dụng ngân sách</span>
+      <strong>{monthlyOverview.budgetPercent}%</strong>
+    </div>
+
+    <div className={`h-3 overflow-hidden rounded-full ${
+      dark ? 'bg-slate-800' : 'bg-slate-200'
+    }`}>
+      <div
+        className={`h-full rounded-full transition-all ${
+          monthlyOverview.monthSpend > monthlyOverview.budget
+            ? 'bg-red-500'
+            : 'bg-indigo-500'
+        }`}
+        style={{ width: `${monthlyOverview.budgetPercent}%` }}
+      />
+    </div>
+
+    <p className="text-xs text-slate-500">
+      {monthlyOverview.budget > 0
+        ? monthlyOverview.monthSpend > monthlyOverview.budget
+          ? '⚠️ Bạn đã vượt ngân sách tháng này.'
+          : `Còn lại ¥${(monthlyOverview.budget - monthlyOverview.monthSpend).toLocaleString('ja-JP')}`
+        : 'Chưa thiết lập ngân sách.'}
+    </p>
+  </div>
+</section>
+            {/* Task Reminders */}
+<section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+  <div>
+    <h2 className="text-sm font-bold">🔔 Nhắc nhở công việc</h2>
+    <p className="text-xs text-slate-500">
+      Theo dõi những công việc cần hoàn thành
+    </p>
+  </div>
+
+  {taskReminders.overdue.length > 0 && (
+    <div className="rounded-2xl bg-red-500/10 p-3">
+      <p className="mb-2 text-sm font-bold text-red-500">
+        🔴 Quá hạn ({taskReminders.overdue.length})
+      </p>
+      {taskReminders.overdue.slice(0, 3).map((task) => (
+        <div key={task.id} className="py-1 text-sm">
+          {task.title}
+          <span className="ml-2 text-xs text-slate-500">
+            Hạn: {task.due_date}
+          </span>
+        </div>
+      ))}
+    </div>
+  )}
+
+  {taskReminders.dueToday.length > 0 && (
+    <div className="rounded-2xl bg-amber-500/10 p-3">
+      <p className="mb-2 text-sm font-bold text-amber-600">
+        🟡 Hạn hôm nay ({taskReminders.dueToday.length})
+      </p>
+      {taskReminders.dueToday.slice(0, 3).map((task) => (
+        <div key={task.id} className="py-1 text-sm">
+          {task.title}
+        </div>
+      ))}
+    </div>
+  )}
+
+  {taskReminders.upcoming.length > 0 && (
+    <div className="rounded-2xl bg-emerald-500/10 p-3">
+      <p className="mb-2 text-sm font-bold text-emerald-600">
+        🟢 Sắp đến hạn ({taskReminders.upcoming.length})
+      </p>
+      {taskReminders.upcoming.slice(0, 3).map((task) => (
+        <div key={task.id} className="flex justify-between gap-2 py-1 text-sm">
+          <span className="truncate">{task.title}</span>
+          <span className="shrink-0 text-xs text-slate-500">
+            {task.due_date}
+          </span>
+        </div>
+      ))}
+    </div>
+  )}
+
+  {taskReminders.overdue.length === 0 &&
+    taskReminders.dueToday.length === 0 &&
+    taskReminders.upcoming.length === 0 && (
+      <p className="py-3 text-center text-xs text-slate-500">
+        🎉 Bạn không có công việc nào cần nhắc nhở.
+      </p>
+    )}
+</section>
             {/* Profile Card */}
             <section className={`rounded-3xl border p-5 ${cardSurface}`}>
               <div className="flex items-center justify-between gap-3">
@@ -902,7 +1409,92 @@ export default function App() {
                 ))}
               </div>
             </section>
+            {/* Upcoming Events */}
+            <section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-bold">📅 Sự kiện sắp tới</h2>
+                  <p className="text-xs text-slate-500">Những lịch trình gần nhất của bạn</p>
+                </div>
+                <button
+                  onClick={() => setTab('schedule')}
+                  className="text-xs font-semibold text-indigo-500 hover:underline"
+                >
+                  Xem lịch →
+                </button>
+              </div>
 
+              {upcomingEvents.length === 0 ? (
+                <p className="py-3 text-center text-xs text-slate-500">
+                  Chưa có sự kiện sắp tới. Hãy thêm lịch trình nhé!
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-500/10">
+                  {upcomingEvents.map((ev) => (
+                    <button
+                      key={ev.id}
+                      onClick={() => {
+                        setSelectedDate(ev.event_date);
+                        setCalendarMonth(new Date(`${ev.event_date}T00:00:00`));
+                        setTab('schedule');
+                      }}
+                      className="flex w-full items-center justify-between gap-3 py-3 text-left"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{ev.title}</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {ev.event_date} · {ev.start_time || 'Cả ngày'}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-xl bg-indigo-500/10 px-3 py-2 text-xs font-semibold text-indigo-500">
+                        Xem →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+            {/* Recent Activities */}
+<section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+  <div>
+    <h2 className="text-sm font-bold">🔔 Hoạt động gần đây</h2>
+    <p className="text-xs text-slate-500">
+      Những hoạt động mới nhất của bạn
+    </p>
+  </div>
+
+  {recentActivities.length === 0 ? (
+    <p className="py-3 text-center text-xs text-slate-500">
+      Chưa có hoạt động nào.
+    </p>
+  ) : (
+    <div className="divide-y divide-slate-500/10">
+      {recentActivities.map((item) => (
+        <div
+          key={item.id}
+          className="flex items-center gap-3 py-3"
+        >
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/10 text-lg">
+            {item.icon}
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">
+              {item.title}
+            </p>
+            <p className="text-xs text-slate-500">
+              {item.description}
+            </p>
+          </div>
+
+          <span className="shrink-0 text-xs text-slate-400">
+            {new Date(item.createdAt).toLocaleDateString('vi-VN')}
+          </span>
+        </div>
+      ))}
+    </div>
+  )}
+</section>
             {/* Weekly Finance */}
             <section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
               <div className="flex items-center justify-between">
@@ -1058,14 +1650,50 @@ export default function App() {
                           onChange={() => toggleTask(t)}
                           className="mt-1 h-4 w-4 rounded accent-indigo-600"
                         />
-                        <div className="min-w-0">
-                          <p className="font-semibold">{t.title}</p>
-                          <p className="text-[11px] text-slate-500">Hạn: {t.due_date || 'Chưa đặt'}</p>
-                        </div>
+                        <div className="min-w-0 flex-1 space-y-2">
+  <p className="font-semibold">{t.title}</p>
+
+  <p className="text-[11px] text-slate-500">
+    Hạn: {t.due_date || 'Chưa đặt'}
+  </p>
+
+  <div className="flex items-center gap-2">
+    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+      <div
+        className={`h-full rounded-full transition-all duration-500 ${
+          t.status === 'done'
+            ? 'bg-emerald-500'
+            : t.status === 'in_progress'
+              ? 'bg-blue-500'
+              : 'bg-slate-400'
+        }`}
+        style={{
+  width: `${t.progress ?? 0}%`,
+}}
+      />
+    </div>
+
+    <span className="text-[10px] font-semibold text-slate-500">
+  {t.progress ?? 0}%
+</span>
+  </div>
+</div>
                       </label>
-                      <span className="shrink-0 rounded-full bg-indigo-500/10 px-2.5 py-1 text-[10px] font-semibold text-indigo-500">
-                        {t.priority || 'Bình thường'}
-                      </span>
+                     <span
+  className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+    t.priority === 'high'
+      ? 'bg-red-500/10 text-red-500'
+      : t.priority === 'medium'
+        ? 'bg-amber-500/10 text-amber-500'
+        : 'bg-emerald-500/10 text-emerald-500'
+  }`}
+>
+  {t.priority === 'high'
+    ? '🔴 Ưu tiên cao'
+    : t.priority === 'medium'
+      ? '🟡 Trung bình'
+      : '🟢 Ưu tiên thấp'}
+</span>
                     </div>
                   ))
                 )}
@@ -1076,6 +1704,112 @@ export default function App() {
 
         {tab === 'stats' && (
           <div className="mx-auto max-w-5xl">
+
+<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+  <div className={`rounded-2xl border p-4 ${cardSurface}`}>
+    <p className="text-xs text-slate-500">💰 Thu nhập tháng</p>
+    <p className="mt-2 text-xl font-bold text-emerald-500">
+      {profile.currency}{totalMonthIncome.toLocaleString()}
+    </p>
+  </div>
+
+  <div className={`rounded-2xl border p-4 ${cardSurface}`}>
+    <p className="text-xs text-slate-500">💸 Chi tiêu tháng</p>
+    <p className="mt-2 text-xl font-bold text-rose-500">
+      {profile.currency}{totalMonthSpend.toLocaleString()}
+    </p>
+  </div>
+
+  <div className={`rounded-2xl border p-4 ${cardSurface}`}>
+    <p className="text-xs text-slate-500">📊 Số dư tháng</p>
+    <p className={`mt-2 text-xl font-bold ${monthlyBalance >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+      {profile.currency}{monthlyBalance.toLocaleString()}
+    </p>
+  </div>
+</div>
+
+<div className={`rounded-2xl border p-5 ${cardSurface}`}>
+  <div className="flex items-center justify-between gap-2">
+    <h3 className="text-sm font-bold">📊 Tỷ lệ chi tiêu / thu nhập</h3>
+    <span className={`text-sm font-bold ${
+      spendingRate > 100 ? 'text-rose-500' : 'text-indigo-500'
+    }`}>
+      {spendingRate}%
+    </span>
+  </div>
+
+  <div className={`mt-4 h-3 overflow-hidden rounded-full ${
+    dark ? 'bg-slate-700' : 'bg-slate-200'
+  }`}>
+    <div
+      className={`h-full rounded-full transition-all duration-500 ${
+        spendingRate > 100 ? 'bg-rose-500' : 'bg-indigo-500'
+      }`}
+      style={{ width: `${Math.min(spendingRate, 100)}%` }}
+    />
+  </div>
+
+  <p className="mt-3 text-xs text-slate-500">
+    {totalMonthIncome === 0
+      ? 'Chưa có thu nhập trong tháng này.'
+      : spendingRate > 100
+        ? '⚠️ Chi tiêu đã vượt quá thu nhập.'
+        : `Bạn đã sử dụng ${spendingRate}% thu nhập tháng này.`}
+  </p>
+</div>
+
+<div className={`rounded-2xl border p-5 ${cardSurface}`}>
+  <h3 className="text-sm font-bold">
+    📊 Thu nhập và chi tiêu theo tuần
+  </h3>
+
+  <div className="mt-5 grid grid-cols-5 gap-2">
+    {weeklyIncomeTotals.map((incomeWeek, index) => {
+      const expenseWeek = weekTotals[index];
+      const maxValue = Math.max(
+        1,
+        ...weeklyIncomeTotals.map((w) => w.total),
+        ...weekTotals.map((w) => w.total)
+      );
+
+      return (
+        <div key={incomeWeek.id} className="flex min-w-0 flex-col items-center gap-2">
+          <div className="flex h-36 w-full items-end justify-center gap-1">
+            <div
+              title={`Thu nhập: ${incomeWeek.total.toLocaleString()}`}
+              className="w-4 rounded-t-md bg-emerald-500"
+              style={{
+                height: `${incomeWeek.total > 0 ? Math.max(3, incomeWeek.total / maxValue * 100) : 0}%`,
+              }}
+            />
+            <div
+              title={`Chi tiêu: ${(expenseWeek?.total || 0).toLocaleString()}`}
+              className="w-4 rounded-t-md bg-rose-500"
+              style={{
+                height: `${expenseWeek?.total > 0 ? Math.max(3, expenseWeek.total / maxValue * 100) : 0}%`,
+              }}
+            />
+          </div>
+          <span className="text-xs font-semibold text-slate-500">
+            {incomeWeek.label}
+          </span>
+        </div>
+      );
+    })}
+  </div>
+
+  <div className="mt-4 flex justify-center gap-5 text-xs">
+    <span className="flex items-center gap-2">
+      <span className="h-3 w-3 rounded-sm bg-emerald-500" />
+      Thu nhập
+    </span>
+    <span className="flex items-center gap-2">
+      <span className="h-3 w-3 rounded-sm bg-rose-500" />
+      Chi tiêu
+    </span>
+  </div>
+</div>
+
             <section className={`rounded-3xl border p-5 space-y-5 ${cardSurface}`}>
               <h2 className="text-base font-bold tracking-tight">Thống kê chi tiêu tháng</h2>
               <div className="space-y-3">
@@ -1116,7 +1850,11 @@ export default function App() {
 
         {tab === 'tasks' && (
           <div className="mx-auto max-w-5xl space-y-4">
-            <form onSubmit={addTask} className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}>
+            <form
+  id="task-form"
+  onSubmit={editingTask ? updateTask : addTask}
+  className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}
+>
               <h2 className="text-sm font-bold">Thêm việc cần làm</h2>
               <input
                 value={taskForm.title}
@@ -1139,13 +1877,13 @@ export default function App() {
                 />
                 <select
                   value={taskForm.priority}
-                  onChange={(e) => setTaskForm((f) => ({ ...f, priority: e.target.value }))}
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-                >
-                  <option>Cao</option>
-                  <option>Trung bình</option>
-                  <option>Thấp</option>
-                </select>
+onChange={(e) => setTaskForm((f) => ({ ...f, priority: e.target.value }))}
+className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+>
+  <option value="high">Cao</option>
+  <option value="medium">Trung bình</option>
+  <option value="low">Thấp</option>
+</select>
               </div>
               <input
                 value={taskForm.note}
@@ -1153,27 +1891,166 @@ export default function App() {
                 placeholder="Ghi chú ngắn (tùy chọn)"
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500"
               />
+{editingTask && (
+  <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+    <div className="flex items-center justify-between">
+      <label className="text-sm font-bold text-indigo-900">
+        🎯 Tiến độ công việc
+      </label>
+      <span className="font-bold text-indigo-600">
+        {editingTask.progress ?? 0}%
+      </span>
+    </div>
+
+    <input
+      type="range"
+      min="0"
+      max="100"
+      step="5"
+      value={editingTask.progress ?? 0}
+      onChange={(e) =>
+        setEditingTask((prev) => ({
+          ...prev,
+          progress: Number(e.target.value),
+        }))
+      }
+      className="w-full cursor-pointer accent-indigo-600"
+    />
+  </div>
+)}
               <button
                 type="submit"
                 className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20"
               >
-                Lưu công việc
+                {editingTask ? 'Cập nhật công việc' : 'Lưu công việc'}
               </button>
             </form>
-
+<div className="relative">
+  <input
+    type="text"
+    value={taskSearch}
+    onChange={(e) => setTaskSearch(e.target.value)}
+    placeholder="🔍 Tìm kiếm công việc..."
+    className={`w-full rounded-2xl border px-4 py-3 text-sm outline-none ${
+      dark
+        ? 'border-slate-700 bg-slate-800 text-white placeholder:text-slate-400'
+        : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
+    }`}
+  />
+  {taskSearch && (
+    <button
+      type="button"
+      onClick={() => setTaskSearch('')}
+      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"
+    >
+      ✕
+    </button>
+  )}
+</div>
+<div className="flex flex-wrap gap-2">
+  {[
+    { value: 'all', label: 'Tất cả' },
+    { value: 'todo', label: 'Chưa làm' },
+    { value: 'in_progress', label: 'Đang làm' },
+    { value: 'done', label: 'Hoàn thành' },
+  ].map((filter) => (
+    <button
+      key={filter.value}
+      type="button"
+      onClick={() => setTaskStatusFilter(filter.value)}
+      className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+        taskStatusFilter === filter.value
+          ? 'bg-indigo-500 text-white'
+          : dark
+            ? 'bg-slate-800 text-slate-300'
+            : 'bg-slate-100 text-slate-600'
+      }`}
+    >
+      {filter.label}
+    </button>
+  ))}
+</div>
             <div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
               {tasks.length === 0 ? (
                 <p className="text-xs text-slate-500">Chưa có công việc nào.</p>
               ) : (
-                tasks.map((t) => (
-                  <label key={t.id} className="flex cursor-pointer items-center justify-between py-3 text-sm">
-                    <span className={`flex items-center gap-3 ${isTaskDone(t) ? 'line-through text-slate-400' : 'font-medium'}`}>
-                      <input type="checkbox" checked={isTaskDone(t)} onChange={() => toggleTask(t)} className="h-4 w-4 accent-indigo-600" />
-                      {t.title}
-                    </span>
-                    <span className="text-xs text-slate-500">{t.due_date}</span>
-                  </label>
-                ))
+               tasks
+  .filter((t) =>
+    (t.title || '').toLowerCase().includes(taskSearch.trim().toLowerCase())
+  )
+  .filter((t) => {
+    if (taskStatusFilter === 'all') return true;
+    if (taskStatusFilter === 'done') return isTaskDone(t);
+    if (taskStatusFilter === 'todo') return !isTaskDone(t);
+    if (taskStatusFilter === 'in_progress') return t.status === 'in_progress';
+    return true;
+  })
+  .map((t) => (
+  <div key={t.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+    <label className="flex min-w-0 cursor-pointer items-center gap-3">
+      <input
+        type="checkbox"
+        checked={isTaskDone(t)}
+        onChange={() => toggleTask(t)}
+        className="h-4 w-4 shrink-0 accent-indigo-600"
+      />
+      <span className={`truncate ${isTaskDone(t) ? 'line-through text-slate-400' : 'font-medium'}`}>
+        {t.title}
+      </span>
+    </label>
+
+    <div className="flex shrink-0 items-center gap-2">
+  <span
+    className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+      t.priority === 'high'
+        ? 'bg-red-500/10 text-red-500'
+        : t.priority === 'medium'
+          ? 'bg-amber-500/10 text-amber-500'
+          : 'bg-emerald-500/10 text-emerald-500'
+    }`}
+  >
+    {t.priority === 'high'
+      ? '🔴 Cao'
+      : t.priority === 'medium'
+        ? '🟡 Trung bình'
+        : '🟢 Thấp'}
+  </span>
+<span
+  className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+    t.status === 'done'
+      ? 'bg-emerald-500/10 text-emerald-500'
+      : t.status === 'in_progress'
+        ? 'bg-blue-500/10 text-blue-500'
+        : 'bg-slate-500/10 text-slate-500'
+  }`}
+>
+  {t.status === 'done'
+    ? 'Hoàn thành'
+    : t.status === 'in_progress'
+      ? 'Đang làm'
+      : 'Chưa làm'}
+</span>
+  <span className="text-xs text-slate-500">{t.due_date}</span>
+      <button
+        type="button"
+        onClick={() => {
+  startEditTask(t);
+  pushNotice('Đang chỉnh sửa: ' + t.title);
+}}
+        className="rounded-lg bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-500 hover:bg-indigo-500/20"
+      >
+        ✏️ Sửa
+      </button>
+      <button
+  type="button"
+  onClick={() => deleteTask(t)}
+  className="rounded-lg bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-500 hover:bg-red-500/20"
+>
+  🗑️ Xóa
+</button>
+    </div>
+  </div>
+))
               )}
             </div>
           </div>
@@ -1181,6 +2058,59 @@ export default function App() {
 
         {tab === 'finance' && (
           <div className="mx-auto max-w-5xl space-y-4">
+            <form
+  onSubmit={addIncome}
+  className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}
+>
+  <h2 className="text-sm font-bold">💰 Ghi thu nhập</h2>
+
+  <input
+    value={incomeForm.title}
+    onChange={(e) =>
+      setIncomeForm((f) => ({ ...f, title: e.target.value }))
+    }
+    placeholder="Nguồn thu nhập"
+    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900"
+  />
+
+  <div className="grid grid-cols-3 gap-2.5">
+    <input
+      type="number"
+      min="1"
+      value={incomeForm.amount}
+      onChange={(e) =>
+        setIncomeForm((f) => ({ ...f, amount: e.target.value }))
+      }
+      placeholder="Số tiền"
+      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
+    />
+
+    <input
+      value={incomeForm.category}
+      onChange={(e) =>
+        setIncomeForm((f) => ({ ...f, category: e.target.value }))
+      }
+      placeholder="Danh mục"
+      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
+    />
+
+    <input
+      type="date"
+      value={incomeForm.date}
+      onChange={(e) =>
+        setIncomeForm((f) => ({ ...f, date: e.target.value }))
+      }
+      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+    />
+  </div>
+
+  <button
+    type="submit"
+    className="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-2.5 text-sm font-semibold text-white shadow-lg"
+  >
+    + Thêm thu nhập
+  </button>
+</form>
             <form onSubmit={addExpense} className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}>
               <h2 className="text-sm font-bold">Ghi chi tiêu</h2>
               <input
@@ -1210,6 +2140,7 @@ export default function App() {
                   className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
                 />
               </div>
+         
               <button
                 type="submit"
                 className="w-full rounded-xl bg-gradient-to-r from-slate-900 to-indigo-900 py-2.5 text-sm font-semibold text-white shadow-lg"
@@ -1217,7 +2148,27 @@ export default function App() {
                 Thêm chi tiêu
               </button>
             </form>
+<div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
+  <h2 className="mb-3 text-sm font-bold">💰 Lịch sử thu nhập</h2>
 
+  {!Array.isArray(incomes) || incomes.length === 0 ? (
+    <p className="text-xs text-slate-500 py-2">Chưa có khoản thu nhập nào.</p>
+  ) : (
+    (Array.isArray(incomes) ? incomes : []).map((income) => (
+      <div key={income.id} className="flex items-center justify-between py-3 text-xs">
+        <div>
+          <div className="text-sm font-semibold">{income.title}</div>
+          <div className="text-slate-500">
+            {income.category} · {income.received_at}
+          </div>
+        </div>
+        <span className="text-sm font-bold text-emerald-500">
+          +{profile.currency}{Number(income.amount).toLocaleString()}
+        </span>
+      </div>
+    ))
+  )}
+</div>
             <div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
               {expenses.length === 0 ? (
                 <p className="text-xs text-slate-500">Chưa có khoản chi nào.</p>
@@ -1374,6 +2325,7 @@ export default function App() {
                 <button type="button" onClick={() => setMilestoneModal(null)} className="rounded-xl border px-3.5 py-2 text-xs font-medium">
                   Hủy
                 </button>
+               
                 <button type="submit" className="rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white">
                   Lưu
                 </button>
@@ -1423,24 +2375,29 @@ export default function App() {
                 <span />
               )}
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEventModal(false);
-                    setEditingEvent(null);
-                  }}
-                  className="rounded-xl border px-3.5 py-2 text-xs font-medium"
-                >
-                  Hủy
-                </button>
-                <button type="submit" className="rounded-xl bg-gradient-to-r from-indigo-600 to-fuchsia-600 px-4 py-2 text-xs font-semibold text-white">
-                  Lưu
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
+  <button
+    type="button"
+    onClick={() => {
+      setEventModal(false);
+      setEditingEvent(null);
+    }}
+    className="rounded-xl border px-3.5 py-2 text-xs font-medium"
+  >
+    Hủy
+  </button>
+
+  <button
+    type="submit"
+    className="rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white"
+  >
+    Lưu
+  </button>
+</div>
+</div>
+</form>
+</div>
+)}
+               
 
  {/* Floating Glass Dock */}
       <div className="bottom-dock pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
