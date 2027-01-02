@@ -751,6 +751,255 @@ export default function App() {
           </section>
         )}
 
-        {tab === 'finance' && (
-          <section className="space-y-4">
-            <form onSubmit={add
+        
+{tab === 'finance' && (
+  <section className="space-y-4">
+    <form
+      onSubmit={addExpense}
+      className={`rounded-2xl border p-4 space-y-3 ${
+        dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'
+      }`}
+    >
+      <h2 className="text-sm font-semibold">Ghi khoản chi mới</h2>
+
+      <input
+        required
+        value={expenseForm.title}
+        onChange={(e) =>
+          setExpenseForm((f) => ({ ...f, title: e.target.value }))
+        }
+        placeholder="Tên khoản chi"
+        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+      />
+
+      <input
+        required
+        type="number"
+        min="1"
+        value={expenseForm.amount}
+        onChange={(e) =>
+          setExpenseForm((f) => ({ ...f, amount: e.target.value }))
+        }
+        placeholder="Số tiền (¥)"
+        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+      />
+
+      <div className="grid grid-cols-2 gap-2">
+        <select
+          value={expenseForm.category}
+          onChange={(e) =>
+            setExpenseForm((f) => ({ ...f, category: e.target.value }))
+          }
+          className="rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
+        >
+          <option>Ăn uống</option>
+          <option>Di chuyển</option>
+          <option>Mua sắm</option>
+          <option>Hóa đơn</option>
+          <option>Khác</option>
+        </select>
+
+        <input
+          type="date"
+          value={expenseForm.date}
+          onChange={(e) =>
+            setExpenseForm((f) => ({ ...f, date: e.target.value }))
+          }
+          className="rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
+        />
+      </div>
+
+      <button
+        type="submit"
+        className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-medium text-white"
+      >
+        Lưu khoản chi
+      </button>
+    </form>
+
+    <div className={`rounded-2xl border p-4 ${
+      dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'
+    }`}>
+      <h2 className="mb-3 text-sm font-semibold">
+        Chi tiêu tháng này
+      </h2>
+
+      <div className="mb-3 text-xl font-bold">
+        {profile.currency}{totalMonthSpend.toLocaleString()}
+      </div>
+
+      {filteredExpenses.length === 0 ? (
+        <p className="text-xs text-slate-500">
+          Chưa có khoản chi nào trong tháng này.
+        </p>
+      ) : (
+        <div className="divide-y divide-slate-100">
+          {filteredExpenses.map((item) => (
+            <div
+              key={item.id}
+              className="flex items-center justify-between gap-3 py-3"
+            >
+              <div>
+                <p className="text-sm font-medium">{item.title}</p>
+                <p className="text-xs text-slate-500">
+                  {item.category} · {item.spent_at || item.date}
+                </p>
+              </div>
+              <span className="shrink-0 text-sm font-semibold">
+                -{profile.currency}{Number(item.amount).toLocaleString()}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  </section>
+)}
+
+{tab === 'schedule' && (
+  <section className={`rounded-2xl border p-4 space-y-3 ${
+    dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'
+  }`}>
+    <h2 className="text-base font-bold">Lịch trình</h2>
+    <p className="text-xs text-slate-500">
+      Tháng {monthNum}, {yearNum}
+    </p>
+
+    <div className="grid grid-cols-7 gap-1 text-center text-xs">
+      {['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'].map((day) => (
+        <div key={day} className="py-2 font-semibold text-slate-500">
+          {day}
+        </div>
+      ))}
+
+      {Array.from(
+        { length: new Date(yearNum, monthNum, 0).getDate() },
+        (_, i) => i + 1
+      ).map((day) => (
+        <div
+          key={day}
+          className={`rounded-lg py-2 ${
+            day === new Date().getDate()
+              ? 'bg-indigo-600 font-bold text-white'
+              : dark
+              ? 'bg-slate-800'
+              : 'bg-slate-50'
+          }`}
+        >
+          {day}
+        </div>
+      ))}
+    </div>
+
+    <div className="border-t border-slate-200 pt-3">
+      <h3 className="text-sm font-semibold">Sự kiện</h3>
+      <p className="mt-2 text-xs text-slate-500">
+        Chưa có dữ liệu sự kiện. Phần lịch hiện mới hiển thị lịch tháng,
+        chưa kết nối chức năng lưu sự kiện.
+      </p>
+    </div>
+  </section>
+)}
+
+<nav className={`fixed bottom-0 left-0 right-0 z-30 border-t px-2 py-2 ${
+  dark
+    ? 'border-slate-800 bg-slate-950'
+    : 'border-slate-200 bg-white'
+}`}>
+  <div className="mx-auto grid max-w-2xl grid-cols-5 gap-1">
+    {[
+      { id: 'overview', label: 'Tổng quan', icon: '⌂' },
+      { id: 'tasks', label: 'Công việc', icon: '✓' },
+      { id: 'finance', label: 'Chi tiêu', icon: '¥' },
+      { id: 'stats', label: 'Thống kê', icon: '▥' },
+      { id: 'schedule', label: 'Lịch trình', icon: '▦' },
+    ].map((item) => (
+      <button
+        key={item.id}
+        onClick={() => setTab(item.id)}
+        className={`flex flex-col items-center gap-1 rounded-xl py-2 text-[10px] ${
+          tab === item.id
+            ? 'bg-indigo-50 font-semibold text-indigo-600'
+            : 'text-slate-500'
+        }`}
+      >
+        <span className="text-lg">{item.icon}</span>
+        {item.label}
+      </button>
+    ))}
+  </div>
+</nav>
+
+{milestoneModal && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <form
+      onSubmit={saveMilestone}
+      className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 text-slate-900 shadow-xl"
+    >
+      <h2 className="text-base font-bold">
+        {milestoneModal.id ? 'Sửa mốc đếm ngày' : 'Thêm mốc đếm ngày'}
+      </h2>
+
+      <input
+        value={milestoneModal.emoji || ''}
+        onChange={(e) =>
+          setMilestoneModal((m) => ({ ...m, emoji: e.target.value }))
+        }
+        placeholder="Icon, ví dụ 💖"
+        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+      />
+
+      <input
+        required
+        value={milestoneModal.title || ''}
+        onChange={(e) =>
+          setMilestoneModal((m) => ({ ...m, title: e.target.value }))
+        }
+        placeholder="Tên mốc"
+        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+      />
+
+      <input
+        required
+        type="date"
+        value={milestoneModal.startDate || todayStr}
+        onChange={(e) =>
+          setMilestoneModal((m) => ({ ...m, startDate: e.target.value }))
+        }
+        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+      />
+
+      <div className="flex flex-wrap justify-between gap-2 pt-2">
+        {milestoneModal.id && (
+          <button
+            type="button"
+            onClick={() => deleteMilestone(milestoneModal.id)}
+            className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600"
+          >
+            Xóa
+          </button>
+        )}
+
+        <div className="ml-auto flex gap-2">
+          <button
+            type="button"
+            onClick={() => setMilestoneModal(null)}
+            className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white"
+          >
+            Lưu
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+)}
+
+    </div>
+  );
+}
