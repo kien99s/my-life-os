@@ -17,8 +17,6 @@ self.addEventListener('install', (event) => {
       return cache.addAll(APP_SHELL);
     })
   );
-
-  self.skipWaiting();
 });
 
 // Activate: remove old application caches
@@ -88,4 +86,10 @@ self.addEventListener('fetch', (event) => {
       return response;
     })
   );
+});
+// Allow the app to activate a waiting update
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });

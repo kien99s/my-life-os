@@ -117,6 +117,7 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [notice, setNotice] = useState('');
+  const [updateAvailable, setUpdateAvailable] = useState(false);
 
   const [dark, setDark] = useState(() => readLocal(STORAGE_KEYS.dark, false));
   const [tab, setTab] = useState('overview');
@@ -211,7 +212,48 @@ const [incomeForm, setIncomeForm] = useState({
     window.clearTimeout(pushNotice._t);
     pushNotice._t = window.setTimeout(() => setNotice(''), 2600);
   };
+  const applyPwaUpdate = async () => {
+  const registration = await navigator.serviceWorker.getRegistration();
 
+  if (registration?.waiting) {
+    registration.waiting.postMessage({
+      type: 'SKIP_WAITING',
+    });
+  }
+};
+useEffect(() => {
+  const handleUpdateAvailable = () => {
+    setUpdateAvailable(true);
+  };
+
+  window.addEventListener('pwa-update-available', handleUpdateAvailable);
+
+  return () => {
+    window.removeEventListener('pwa-update-available', handleUpdateAvailable);
+  };
+}, []);
+useEffect(() => {
+  let refreshing = false;
+
+  const handleControllerChange = () => {
+    if (refreshing) return;
+
+    refreshing = true;
+    window.location.reload();
+  };
+
+  navigator.serviceWorker?.addEventListener(
+    'controllerchange',
+    handleControllerChange
+  );
+
+  return () => {
+    navigator.serviceWorker?.removeEventListener(
+      'controllerchange',
+      handleControllerChange
+    );
+  };
+}, []);
   useEffect(() => {
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
@@ -4339,7 +4381,33 @@ className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-
 </div>
 )}
                
+{/* PWA Update Notification */}
+{updateAvailable && (
+  <div className="fixed bottom-24 left-3 right-3 z-40 mx-auto max-w-md">
+    <div className={`flex items-center justify-between gap-3 rounded-2xl border p-4 shadow-2xl backdrop-blur-2xl ${
+      dark
+        ? 'border-violet-400/20 bg-[#171426]/95 text-white'
+        : 'border-violet-200 bg-white/95 text-slate-900'
+    }`}>
+      <div className="min-w-0">
+        <p className="text-sm font-bold">
+          ✨ KIÊN CT phiên bản mới
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          Có bản cập nhật mới. Hãy cập nhật ngay!
+        </p>
+      </div>
 
+      <button
+        type="button"
+        onClick={applyPwaUpdate}
+        className="shrink-0 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg"
+      >
+        Cập nhật
+      </button>
+    </div>
+  </div>
+)}
  {/* Floating Glass Dock */}
       <div className="bottom-dock pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
         <nav
