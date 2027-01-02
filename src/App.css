@@ -1,34 +1,95 @@
-/* Full-viewport base & safe-area support for mobile browsers */
+@import "tailwindcss";
+
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-html,
-body,
-#root {
-  width: 100%;
-  min-height: 100dvh;
-  margin: 0;
-  padding: 0;
-  overflow-x: hidden;
-  -webkit-tap-highlight-color: transparent;
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Sticky header & floating/fixed bottom dock respect device notches */
+  header.sticky {
+    padding-top: calc(0.75rem + var(--safe-top));
+  }
+
+  .bottom-dock,
+  nav.fixed.bottom-0 {
+    padding-bottom: calc(0.5rem + var(--safe-bottom));
+  }
+
+  main {
+    padding-bottom: calc(6.25rem + var(--safe-bottom));
+  }
+
+  /* Normalize inputs & selects across WebKit/Android */
+  input[type='date'],
+  input[type='time'],
+  input[type='number'],
+  input[type='text'],
+  input[type='email'],
+  input[type='password'],
+  select,
+  textarea {
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  @media (max-width: 640px) {
+    input[type='date'],
+    input[type='time'],
+    input[type='number'],
+    input[type='text'],
+    input[type='email'],
+    input[type='password'],
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='time']::-webkit-calendar-picker-indicator {
+    opacity: 0.65;
+    cursor: pointer;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html:not(.dark) {
+    color-scheme: light;
+  }
+
+  html.dark :is(input[type='date'], input[type='time'], select) {
+    color-scheme: dark;
+  }
+
+  html:not(.dark) :is(input[type='date'], input[type='time'], select) {
+    color-scheme: light;
+  }
+
+  /* Focus ring consistent with indigo/violet accent */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgb(99 102 241 / 0.7);
+    outline-offset: 2px;
+  }
 }
 
-/* Sticky header & fixed bottom bar respect device notches */
-header.sticky {
-  padding-top: calc(0.75rem + var(--safe-top));
-}
-
-nav.fixed.bottom-0 {
-  padding-bottom: calc(0.5rem + var(--safe-bottom));
-}
-
-main {
-  padding-bottom: calc(5.5rem + var(--safe-bottom));
-}
-
-/* Hide scrollbar on horizontal milestone circles row */
+/* Hide scrollbar on horizontal rows */
 .overflow-x-auto::-webkit-scrollbar {
   display: none;
 }
@@ -36,37 +97,4 @@ main {
 .overflow-x-auto {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-/* Normalize date & number inputs across WebKit/Android */
-input[type='date'],
-input[type='number'],
-input[type='text'],
-input[type='email'],
-input[type='password'],
-select {
-  min-width: 0;
-  box-sizing: border-box;
-}
-
-input[type='date']::-webkit-calendar-picker-indicator {
-  opacity: 0.65;
-  cursor: pointer;
-}
-
-/* Dark mode polish for native form controls */
-html.dark input[type='date'] {
-  color-scheme: dark;
-}
-
-html:not(.dark) input[type='date'] {
-  color-scheme: light;
-}
-
-/* Subtle focus ring consistent with indigo accent */
-button:focus-visible,
-input:focus-visible,
-select:focus-visible {
-  outline: 2px solid rgb(79 70 229 / 0.65);
-  outline-offset: 1px;
 }
