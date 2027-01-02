@@ -361,7 +361,7 @@ export default function App() {
       due_date: taskForm.dueDate || taskForm.startDate || todayStr,
       priority: taskForm.priority,
       notes: taskForm.note.trim(),
-      status: 'open',
+      status: 'todo',
       created_at: createdAt,
     };
 
@@ -384,7 +384,7 @@ export default function App() {
   };
  const toggleTask = async (task) => {
   const nextDone = !isTaskDone(task);
-  const nextStatus = nextDone ? 'done' : 'open';
+  const nextStatus = nextDone ? 'done' : 'todo';
 
   setTasks((prev) =>
     prev.map((t) => (t.id === task.id ? { ...t, done: nextDone, status: nextStatus } : t))
