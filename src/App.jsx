@@ -139,9 +139,42 @@ export default function App() {
   const [taskSearch, setTaskSearch] = useState('');
   const [taskStatusFilter, setTaskStatusFilter] = useState('all');
   const [editingTask, setEditingTask] = useState(null);
+  const openTaskList = (status = 'all') => {
+  setTab('tasks');
+  setTaskStatusFilter(status);
+  setTaskFilter('all');
+  };
   const [workspaceId, setWorkspaceId] = useState(null);
   const [expenses, setExpenses] = useState(() => readLocal(STORAGE_KEYS.expenses, []));
   const [incomes, setIncomes] = useState([]);
+  const [savingsGoals, setSavingsGoals] = useState([]);
+  const [budgets, setBudgets] = useState([]);
+  const [selectedBudgetMonth, setSelectedBudgetMonth] = useState(
+  new Date().toISOString().slice(0, 7)
+);
+  const [editingBudget, setEditingBudget] = useState(null);
+
+const [budgetForm, setBudgetForm] = useState({
+  category: 'Ăn uống',
+  monthly_limit: '',
+  budget_month: `${new Date().toISOString().slice(0, 7)}-01`,
+});
+  const [savingsTransactions, setSavingsTransactions] = useState([]);
+
+const [transactionForm, setTransactionForm] = useState({
+  type: 'deposit',
+  amount: '',
+  note: '',
+  transaction_date: new Date().toISOString().slice(0, 10),
+});
+  const [editingSavingsGoal, setEditingSavingsGoal] = useState(null);
+
+const [savingsForm, setSavingsForm] = useState({
+  title: '',
+  target_amount: '',
+  saved_amount: '',
+  deadline: '',
+});
 const [incomeForm, setIncomeForm] = useState({
   title: '',
   amount: '',
@@ -160,13 +193,19 @@ const [incomeForm, setIncomeForm] = useState({
     notes: '',
   });
   const [selectedWeek, setSelectedWeek] = useState(null);
+
+  const [selectedStatsMonth, setSelectedStatsMonth] = useState(() => {
+  const today = toYMD();
+  return today.slice(0, 7);
+});
   const [expenseForm, setExpenseForm] = useState({
     title: '',
     amount: '',
     category: 'Ăn uống',
     date: toYMD(),
   });
-
+  const [editingIncome, setEditingIncome] = useState(null);
+  const [editingExpense, setEditingExpense] = useState(null);
   const pushNotice = (msg) => {
     setNotice(msg);
     window.clearTimeout(pushNotice._t);
@@ -215,7 +254,7 @@ const [incomeForm, setIncomeForm] = useState({
     if (!userId) return;
 
     (async () => {
-      const [tRes, eRes, mRes, pRes, evRes, wRes, iRes] = await Promise.all([
+     const [tRes, eRes, mRes, pRes, evRes, wRes, iRes, sRes, stRes, bRes] = await Promise.all([
   supabase.from('tasks').select('*').eq('created_by', userId).order('created_at', { ascending: false }),
 
   supabase.from('expenses').select('*').eq('user_id', userId).order('spent_at', { ascending: false }),
@@ -235,6 +274,13 @@ const [incomeForm, setIncomeForm] = useState({
   .maybeSingle(),
 
   supabase.from('incomes').select('*').eq('user_id', userId).order('received_at', { ascending: false }),
+  supabase
+  .from('savings_goals')
+  .select('*')
+  .eq('user_id', userId)
+  .order('created_at', { ascending: false }),
+  supabase.from('savings_transactions').select('*').eq('user_id', userId).order('transaction_date', { ascending: false }),
+  supabase.from('budgets').select('*').eq('user_id', userId).order('budget_month', { ascending: false }),
 ]);
 if (wRes.error) {
   pushNotice(`Lỗi tải workspace: ${wRes.error.message}`);
@@ -256,6 +302,14 @@ if (iRes.error) {
   setIncomes([]);
 } else {
   setIncomes(Array.isArray(iRes.data) ? iRes.data : []);
+}
+if (sRes.error) {
+  console.error('Lỗi tải mục tiêu tiết kiệm:', sRes.error);
+  setSavingsGoals([]);
+} else {
+  setSavingsGoals(sRes.data || []);
+  setSavingsTransactions(stRes.data || []);
+  setBudgets(bRes.data || []);
 }
       if (!evRes.error) setEvents(evRes.data || []);
 
@@ -312,7 +366,12 @@ const upcomingEvents = useMemo(
       .slice(0, 5),
   [events, todayStr]
 );
-  const weeks = useMemo(() => getMonthWeeks(yearNum, monthNum - 1), [yearNum, monthNum]);
+  const [statsYear, statsMonth] = selectedStatsMonth.split('-').map(Number);
+
+const weeks = useMemo(
+  () => getMonthWeeks(statsYear, statsMonth - 1),
+  [statsYear, statsMonth]
+);
   const ageInfo = useMemo(() => calcAgeAndBirthday(profile.birthDate), [profile.birthDate]);
 const recentActivities = useMemo(() => {
   const taskItems = tasks.map((task) => ({
@@ -408,9 +467,12 @@ const monthlyOverview = useMemo(() => {
   };
 }, [expenses, tasks, events, profile.monthlyBudget, monthKey]);
   const monthExpenses = useMemo(
-    () => expenses.filter((e) => (e.spent_at || e.date || '').startsWith(monthKey)),
-    [expenses, monthKey]
-  );
+  () =>
+    expenses.filter((e) =>
+      (e.spent_at || e.date || '').startsWith(selectedStatsMonth)
+    ),
+  [expenses, selectedStatsMonth]
+);
 
   const weekTotals = useMemo(() => {
     return weeks.map((w) => {
@@ -439,11 +501,10 @@ const monthlyOverview = useMemo(() => {
     [monthExpenses]
   );
 const monthIncomes = useMemo(() => {
-  return incomes.filter((item) => {
-    const date = item.received_at || '';
-    return date.startsWith(todayStr.slice(0, 7));
-  });
-}, [incomes, todayStr]);
+  return incomes.filter((item) =>
+    (item.received_at || '').startsWith(selectedStatsMonth)
+  );
+}, [incomes, selectedStatsMonth]);
 const weeklyIncomeTotals = useMemo(() => {
   return weeks.map((w) => {
     const sum = monthIncomes
@@ -471,6 +532,79 @@ const spendingRate =
   totalMonthIncome > 0
     ? Math.round((totalMonthSpend / totalMonthIncome) * 100)
     : 0;
+    const previousMonthKey = (() => {
+  const date = new Date(statsYear, statsMonth - 2, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+})();
+
+const previousMonthExpenses = useMemo(
+  () => expenses.filter((e) =>
+    (e.spent_at || e.date || '').startsWith(previousMonthKey)
+  ),
+  [expenses, previousMonthKey]
+);
+
+const previousMonthIncomes = useMemo(
+  () => incomes.filter((item) =>
+    (item.received_at || '').startsWith(previousMonthKey)
+  ),
+  [incomes, previousMonthKey]
+);
+
+const previousMonthSpend = previousMonthExpenses.reduce(
+  (sum, item) => sum + Number(item.amount || 0),
+  0
+);
+
+const previousMonthIncome = previousMonthIncomes.reduce(
+  (sum, item) => sum + Number(item.amount || 0),
+  0
+);
+
+const incomeChange = previousMonthIncome > 0
+  ? Math.round(((totalMonthIncome - previousMonthIncome) / previousMonthIncome) * 100)
+  : null;
+
+const expenseChange = previousMonthSpend > 0
+  ? Math.round(((totalMonthSpend - previousMonthSpend) / previousMonthSpend) * 100)
+  : null;
+  const sixMonthTrend = useMemo(() => {
+  return Array.from({ length: 6 }, (_, i) => {
+    const date = new Date(statsYear, statsMonth - 1 - (5 - i), 1);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+
+    const income = incomes
+      .filter((item) => (item.received_at || '').startsWith(key))
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+    const expense = expenses
+      .filter((item) => (item.spent_at || item.date || '').startsWith(key))
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+    return {
+      month: `${date.getMonth() + 1}/${date.getFullYear()}`,
+      income,
+      expense,
+    };
+  });
+}, [statsYear, statsMonth, incomes, expenses]);
+const sixMonthSummary = useMemo(() => {
+  const income = sixMonthTrend.reduce(
+    (sum, item) => sum + item.income,
+    0
+  );
+
+  const expense = sixMonthTrend.reduce(
+    (sum, item) => sum + item.expense,
+    0
+  );
+
+  return {
+    income,
+    expense,
+    balance: income - expense,
+  };
+}, [sixMonthTrend]);
   const groupedTasks = useMemo(() => {
     const active = tasks.filter((t) => !isTaskDone(t));
     const attention = active.filter(
@@ -748,6 +882,590 @@ const addIncome = async (e) => {
 
   pushNotice('Đã lưu thu nhập thành công');
 };
+const updateIncome = async (e) => {
+  e.preventDefault();
+
+  if (!editingIncome) return;
+
+  const amount = Number(incomeForm.amount);
+
+  if (!incomeForm.title.trim() || !Number.isFinite(amount) || amount <= 0) {
+    pushNotice('Vui lòng nhập tên và số tiền thu nhập hợp lệ');
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from('incomes')
+    .update({
+      title: incomeForm.title.trim(),
+      amount,
+      category: incomeForm.category || 'Khác',
+      received_at: incomeForm.date,
+    })
+    .eq('id', editingIncome.id)
+    .eq('user_id', session.user.id)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi cập nhật thu nhập: ${error.message}`);
+    return;
+  }
+
+  setIncomes((prev) =>
+    prev.map((item) => item.id === data.id ? data : item)
+  );
+
+  setEditingIncome(null);
+  setIncomeForm({
+    title: '',
+    amount: '',
+    category: 'Lương',
+    date: todayStr,
+  });
+
+  pushNotice('Đã cập nhật thu nhập thành công');
+};
+const addSavingsGoal = async (e) => {
+  e.preventDefault();
+
+  const userId = session?.user?.id;
+  const targetAmount = Number(savingsForm.target_amount);
+  const savedAmount = Number(savingsForm.saved_amount || 0);
+
+  if (!savingsForm.title.trim() || targetAmount <= 0) {
+    pushNotice('Vui lòng nhập tên mục tiêu và số tiền hợp lệ');
+    return;
+  }
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  if (savedAmount < 0 || savedAmount > targetAmount) {
+    pushNotice('Số tiền đã tiết kiệm phải từ 0 đến mục tiêu');
+    return;
+  }
+
+  const payload = {
+    user_id: userId,
+    title: savingsForm.title.trim(),
+    target_amount: targetAmount,
+    saved_amount: savedAmount,
+    deadline: savingsForm.deadline || null,
+  };
+
+  const { data, error } = await supabase
+    .from('savings_goals')
+    .insert(payload)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi lưu mục tiêu: ${error.message}`);
+    return;
+  }
+
+  setSavingsGoals((prev) => [data, ...prev]);
+
+  setSavingsForm({
+    title: '',
+    target_amount: '',
+    saved_amount: '',
+    deadline: '',
+  });
+
+  pushNotice('Đã thêm mục tiêu tiết kiệm!');
+};
+const addBudget = async (e) => {
+  e.preventDefault();
+
+  const userId = session?.user?.id;
+  const amount = Number(budgetForm.monthly_limit);
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  if (!budgetForm.category.trim() || !Number.isFinite(amount) || amount <= 0) {
+    pushNotice('Vui lòng nhập danh mục và ngân sách hợp lệ');
+    return;
+  }
+
+  const payload = {
+    user_id: userId,
+    category: budgetForm.category.trim(),
+    monthly_limit: amount,
+    budget_month: budgetForm.budget_month,
+  };
+
+  const { data, error } = await supabase
+    .from('budgets')
+    .upsert(payload, {
+      onConflict: 'user_id,category,budget_month',
+    })
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi lưu ngân sách: ${error.message}`);
+    return;
+  }
+
+  setBudgets((prev) => {
+    const exists = prev.some((item) => item.id === data.id);
+    return exists
+      ? prev.map((item) => item.id === data.id ? data : item)
+      : [data, ...prev];
+  });
+
+  setBudgetForm((prev) => ({
+    ...prev,
+    monthly_limit: '',
+  }));
+
+  pushNotice('Đã lưu ngân sách!');
+};
+
+const saveBudgetEdit = async (e) => {
+  e.preventDefault();
+
+  const userId = session?.user?.id;
+
+  if (!userId || !editingBudget) {
+    pushNotice('Không tìm thấy ngân sách cần sửa');
+    return;
+  }
+
+  const amount = Number(editingBudget.monthly_limit);
+
+  if (!editingBudget.category.trim() || !Number.isFinite(amount) || amount <= 0) {
+    pushNotice('Vui lòng nhập danh mục và ngân sách hợp lệ');
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from('budgets')
+    .update({
+      category: editingBudget.category.trim(),
+      monthly_limit: amount,
+    })
+    .eq('id', editingBudget.id)
+    .eq('user_id', userId)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi sửa ngân sách: ${error.message}`);
+    return;
+  }
+
+  setBudgets((prev) =>
+    prev.map((item) => item.id === data.id ? data : item)
+  );
+
+  setEditingBudget(null);
+  pushNotice('Đã cập nhật ngân sách!');
+};
+
+const deleteBudget = async (budget) => {
+  const userId = session?.user?.id;
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  const { error } = await supabase
+    .from('budgets')
+    .delete()
+    .eq('id', budget.id)
+    .eq('user_id', userId);
+
+  if (error) {
+    pushNotice(`Lỗi xóa ngân sách: ${error.message}`);
+    return;
+  }
+
+  setBudgets((prev) =>
+    prev.filter((item) => item.id !== budget.id)
+  );
+
+  pushNotice('Đã xóa ngân sách!');
+};
+const updateSavingsGoal = async (goal, newAmount) => {
+  const userId = session?.user?.id;
+  const amount = Number(newAmount);
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  if (!Number.isFinite(amount) || amount < 0 || amount > Number(goal.target_amount)) {
+    pushNotice('Số tiền không hợp lệ');
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from('savings_goals')
+    .update({ saved_amount: amount })
+    .eq('id', goal.id)
+    .eq('user_id', userId)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi cập nhật mục tiêu: ${error.message}`);
+    return;
+  }
+
+  setSavingsGoals((prev) =>
+    prev.map((item) => item.id === goal.id ? data : item)
+  );
+
+  pushNotice('Đã cập nhật tiền tiết kiệm!');
+};
+const saveSavingsGoalEdit = async (e) => {
+  e.preventDefault();
+
+  const userId = session?.user?.id;
+
+  if (!userId || !editingSavingsGoal) {
+    pushNotice('Không tìm thấy mục tiêu cần chỉnh sửa');
+    return;
+  }
+
+  const targetAmount = Number(editingSavingsGoal.target_amount);
+  const savedAmount = Number(editingSavingsGoal.saved_amount);
+
+  if (!editingSavingsGoal.title.trim() || targetAmount <= 0) {
+    pushNotice('Vui lòng nhập tên và số tiền mục tiêu hợp lệ');
+    return;
+  }
+
+  if (
+    !Number.isFinite(savedAmount) ||
+    savedAmount < 0 ||
+    savedAmount > targetAmount
+  ) {
+    pushNotice('Số tiền đã tiết kiệm không hợp lệ');
+    return;
+  }
+
+  const payload = {
+    title: editingSavingsGoal.title.trim(),
+    target_amount: targetAmount,
+    saved_amount: savedAmount,
+    deadline: editingSavingsGoal.deadline || null,
+  };
+
+  const { data, error } = await supabase
+    .from('savings_goals')
+    .update(payload)
+    .eq('id', editingSavingsGoal.id)
+    .eq('user_id', userId)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi chỉnh sửa mục tiêu: ${error.message}`);
+    return;
+  }
+
+  setSavingsGoals((prev) =>
+    prev.map((goal) => goal.id === data.id ? data : goal)
+  );
+
+  setEditingSavingsGoal(null);
+  pushNotice('Đã cập nhật mục tiêu tiết kiệm!');
+};
+const addSavingsTransaction = async (goal) => {
+  const userId = session?.user?.id;
+  const amount = Number(transactionForm.amount);
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    pushNotice('Vui lòng nhập số tiền hợp lệ');
+    return;
+  }
+
+  const currentSaved = Number(goal.saved_amount || 0);
+
+  const newSavedAmount =
+    transactionForm.type === 'deposit'
+      ? currentSaved + amount
+      : currentSaved - amount;
+
+  if (transactionForm.type === 'withdraw' && amount > currentSaved) {
+    pushNotice('Số tiền rút vượt quá số dư tiết kiệm');
+    return;
+  }
+
+  const transactionPayload = {
+    user_id: userId,
+    goal_id: goal.id,
+    type: transactionForm.type,
+    amount,
+    note: transactionForm.note.trim() || null,
+    transaction_date: transactionForm.transaction_date,
+  };
+
+  const { data: transaction, error: transactionError } = await supabase
+    .from('savings_transactions')
+    .insert(transactionPayload)
+    .select()
+    .single();
+
+  if (transactionError) {
+    pushNotice(`Lỗi lưu giao dịch: ${transactionError.message}`);
+    return;
+  }
+
+  const { data: updatedGoal, error: goalError } = await supabase
+    .from('savings_goals')
+    .update({ saved_amount: newSavedAmount })
+    .eq('id', goal.id)
+    .eq('user_id', userId)
+    .select()
+    .single();
+
+  if (goalError) {
+    await supabase
+      .from('savings_transactions')
+      .delete()
+      .eq('id', transaction.id)
+      .eq('user_id', userId);
+
+    pushNotice(`Lỗi cập nhật số dư: ${goalError.message}`);
+    return;
+  }
+
+  setSavingsGoals((prev) =>
+    prev.map((item) => item.id === goal.id ? updatedGoal : item)
+  );
+
+  setSavingsTransactions((prev) => [transaction, ...prev]);
+
+  setTransactionForm({
+    type: 'deposit',
+    amount: '',
+    note: '',
+    transaction_date: new Date().toISOString().slice(0, 10),
+  });
+
+  pushNotice(
+    transactionPayload.type === 'deposit'
+      ? 'Đã nạp tiền tiết kiệm!'
+      : 'Đã rút tiền tiết kiệm!'
+  );
+};
+const deleteSavingsGoal = async (goal) => {
+  const userId = session?.user?.id;
+
+  if (!userId) {
+    pushNotice('Bạn chưa đăng nhập');
+    return;
+  }
+
+  const { error } = await supabase
+    .from('savings_goals')
+    .delete()
+    .eq('id', goal.id)
+    .eq('user_id', userId);
+
+  if (error) {
+    pushNotice(`Lỗi xóa mục tiêu: ${error.message}`);
+    return;
+  }
+
+  setSavingsGoals((prev) =>
+    prev.filter((item) => item.id !== goal.id)
+  );
+
+  pushNotice('Đã xóa mục tiêu tiết kiệm!');
+};
+const savingsOverview = useMemo(() => {
+  const totalSaved = savingsGoals.reduce(
+    (sum, goal) => sum + Number(goal.saved_amount || 0),
+    0
+  );
+
+  const totalTarget = savingsGoals.reduce(
+    (sum, goal) => sum + Number(goal.target_amount || 0),
+    0
+  );
+
+  return {
+    totalGoals: savingsGoals.length,
+    totalSaved,
+    totalTarget,
+    progress: totalTarget > 0
+      ? Math.min(100, Math.round((totalSaved / totalTarget) * 100))
+      : 0,
+  };
+}, [savingsGoals]);
+const financialReport = useMemo(() => {
+  const totalIncome = incomes.reduce(
+    (sum, item) => sum + Number(item.amount || 0),
+    0
+  );
+
+  const totalExpense = expenses.reduce(
+    (sum, item) => sum + Number(item.amount || 0),
+    0
+  );
+
+  const totalSaved = savingsGoals.reduce(
+    (sum, goal) => sum + Number(goal.saved_amount || 0),
+    0
+  );
+
+  return {
+    totalIncome,
+    totalExpense,
+    totalSaved,
+    balance: totalIncome - totalExpense,
+    savingsRate: totalIncome > 0
+      ? Math.round((totalSaved / totalIncome) * 100)
+      : 0,
+  };
+}, [incomes, expenses, savingsGoals]);
+const budgetStats = useMemo(() => {
+  const currentMonth = selectedBudgetMonth;
+
+  return budgets
+    .filter((budget) =>
+      (budget.budget_month || '').startsWith(currentMonth)
+    )
+    .map((budget) => {
+      const spent = expenses
+        .filter((expense) =>
+          expense.category === budget.category &&
+          (expense.spent_at || expense.date || '').startsWith(currentMonth)
+        )
+        .reduce(
+          (sum, expense) => sum + Number(expense.amount || 0),
+          0
+        );
+
+      const limit = Number(budget.monthly_limit || 0);
+      const percent = limit > 0
+        ? Math.round((spent / limit) * 100)
+        : 0;
+
+      return {
+        ...budget,
+        spent,
+        remaining: limit - spent,
+        percent,
+        warning: percent >= 100
+          ? 'danger'
+          : percent >= 80
+          ? 'warning'
+          : 'normal',
+      };
+    });
+}, [budgets, expenses, selectedBudgetMonth]);
+const budgetOverview = useMemo(() => {
+  const totalBudget = budgetStats.reduce(
+    (sum, item) => sum + Number(item.monthly_limit || 0),
+    0
+  );
+
+  const totalSpent = budgetStats.reduce(
+    (sum, item) => sum + Number(item.spent || 0),
+    0
+  );
+
+  return {
+    totalBudget,
+    totalSpent,
+    remaining: totalBudget - totalSpent,
+    percent: totalBudget > 0
+      ? Math.round((totalSpent / totalBudget) * 100)
+      : 0,
+  };
+}, [budgetStats]);
+const savingsReminders = useMemo(() => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  return savingsGoals.map((goal) => {
+    const saved = Number(goal.saved_amount || 0);
+    const target = Number(goal.target_amount || 0);
+    const remaining = Math.max(0, target - saved);
+
+    const deadline = goal.deadline
+      ? new Date(`${goal.deadline}T00:00:00`)
+      : null;
+
+    const daysLeft = deadline
+      ? Math.ceil((deadline - today) / (1000 * 60 * 60 * 24))
+      : null;
+
+    let message = '';
+    let status = 'normal';
+
+    if (target > 0 && saved >= target) {
+      message = '🎉 Bạn đã hoàn thành mục tiêu!';
+      status = 'success';
+    } else if (daysLeft !== null && daysLeft < 0) {
+      message = '⚠️ Mục tiêu đã quá hạn!';
+      status = 'danger';
+    } else if (daysLeft !== null && daysLeft <= 30) {
+      message = `⏰ Chỉ còn ${daysLeft} ngày để hoàn thành!`;
+      status = 'warning';
+    } else if (remaining > 0) {
+      message = `💰 Còn thiếu ¥${remaining.toLocaleString('ja-JP')}`;
+    }
+
+    return {
+      id: goal.id,
+      title: goal.title,
+      message,
+      status,
+    };
+  }).filter((item) => item.message);
+}, [savingsGoals]);
+const savingsMonthlyTrend = useMemo(() => {
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth() - (5 - i));
+
+    const key = `${date.getFullYear()}-${String(
+      date.getMonth() + 1
+    ).padStart(2, '0')}`;
+
+    const transactions = savingsTransactions.filter(
+      (item) => (item.transaction_date || '').startsWith(key)
+    );
+
+    const deposits = transactions
+      .filter((item) => item.type === 'deposit')
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+    const withdrawals = transactions
+      .filter((item) => item.type === 'withdraw')
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+
+    return {
+      month: `${date.getMonth() + 1}/${date.getFullYear()}`,
+      deposits,
+      withdrawals,
+      net: deposits - withdrawals,
+    };
+  });
+
+  return months;
+}, [savingsTransactions]);
  const addExpense = async (e) => {
   e.preventDefault();
 
@@ -793,6 +1511,50 @@ const addIncome = async (e) => {
   });
 
   pushNotice('Đã lưu chi tiêu thành công');
+};
+const updateExpense = async (e) => {
+  e.preventDefault();
+
+  if (!editingExpense) return;
+
+  const amount = Number(expenseForm.amount);
+
+  if (!expenseForm.title.trim() || !Number.isFinite(amount) || amount <= 0) {
+    pushNotice('Vui lòng nhập tên và số tiền hợp lệ');
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from('expenses')
+    .update({
+      title: expenseForm.title.trim(),
+      amount,
+      category: expenseForm.category || 'Khác',
+      spent_at: expenseForm.date,
+    })
+    .eq('id', editingExpense.id)
+    .eq('user_id', session.user.id)
+    .select()
+    .single();
+
+  if (error) {
+    pushNotice(`Lỗi cập nhật chi tiêu: ${error.message}`);
+    return;
+  }
+
+  setExpenses((prev) =>
+    prev.map((item) => item.id === data.id ? data : item)
+  );
+
+  setEditingExpense(null);
+  setExpenseForm({
+    title: '',
+    amount: '',
+    category: 'Ăn uống',
+    date: todayStr,
+  });
+
+  pushNotice('Đã cập nhật chi tiêu thành công');
 };
   const openNewEventModal = () => {
     setEditingEvent(null);
@@ -932,8 +1694,8 @@ const addIncome = async (e) => {
     }
   };
 
-  const cardSurface = dark
-    ? 'bg-slate-900/75 border-slate-800/80 shadow-xl shadow-black/25 backdrop-blur-xl'
+ const cardSurface = dark
+    ? 'bg-[#111522]/90 border-white/[0.08] shadow-[0_18px_50px_rgba(0,0,0,0.35)] backdrop-blur-2xl'
     : 'bg-white/85 border-white/80 shadow-lg shadow-slate-200/60 ring-1 ring-slate-200/60 backdrop-blur-xl';
 
   if (authLoading) {
@@ -961,7 +1723,9 @@ const addIncome = async (e) => {
               K
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">My Life OS</h1>
+              <h1 className="text-xl font-bold tracking-tight">
+              KIÊN <span className="text-violet-400">CT</span>
+             </h1>
               <p className="text-xs text-slate-300">Đăng nhập không gian cá nhân</p>
             </div>
           </div>
@@ -1024,24 +1788,24 @@ const taskCompletionPct = tasks.length
   return (
     <div
       className={`relative min-h-screen w-full overflow-x-hidden pb-28 transition-colors duration-300 ${
-        dark ? 'bg-[#070b14] text-slate-100' : 'bg-[#f4f6fb] text-slate-900'
+        dark ? 'bg-[#090a10] text-slate-100' : 'bg-[#f4f6fb] text-slate-900'
       }`}
     >
       {/* Ambient gradient blobs */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
           className={`absolute -top-28 -left-24 h-80 w-80 rounded-full blur-3xl ${
-            dark ? 'bg-indigo-600/20' : 'bg-indigo-300/35'
+            dark ? 'bg-violet-600/20' : 'bg-indigo-300/35'
           }`}
         />
         <div
           className={`absolute top-12 -right-24 h-80 w-80 rounded-full blur-3xl ${
-            dark ? 'bg-fuchsia-600/15' : 'bg-pink-300/30'
+            dark ? 'bg-purple-600/15' : 'bg-pink-300/30'
           }`}
         />
         <div
           className={`absolute bottom-16 left-1/3 h-72 w-72 rounded-full blur-3xl ${
-            dark ? 'bg-cyan-600/10' : 'bg-sky-200/40'
+            dark ? 'bg-indigo-500/[0.07]' : 'bg-sky-200/40'
           }`}
         />
       </div>
@@ -1049,16 +1813,20 @@ const taskCompletionPct = tasks.length
       {/* Header */}
       <header
         className={`sticky top-0 z-20 border-b backdrop-blur-2xl ${
-          dark ? 'border-slate-800/70 bg-[#070b14]/75' : 'border-white/70 bg-white/70'
+          dark
+  ? 'border-white/[0.07] bg-[#090a10]/85 shadow-lg shadow-black/10'
+  : 'border-white/70 bg-white/70'
         }`}
       >
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-sm font-bold text-white shadow-lg shadow-indigo-500/25">
-              {(profile.name || 'K').slice(0, 1).toUpperCase()}
-            </div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/20 bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-sm font-bold text-white shadow-xl shadow-violet-500/30 ring-1 ring-violet-400/20">
+                 {(profile.name || 'K').slice(0, 1).toUpperCase()}
+          </div>
             <div>
-              <div className="text-base font-bold tracking-tight">My Life OS</div>
+              <div className="text-base font-bold tracking-tight">
+              KIÊN <span className="text-violet-400">CT</span>
+             </div>
               <div className={`text-[11px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
                 Personal Workspace · {profile.name}
               </div>
@@ -1066,29 +1834,33 @@ const taskCompletionPct = tasks.length
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setDark((d) => !d)}
-              className={`rounded-xl border px-3 py-2 text-xs font-medium transition hover:scale-105 ${
-                dark
-                  ? 'border-slate-700/80 bg-slate-900/80 text-amber-300'
-                  : 'border-slate-200/80 bg-white/80 text-slate-700'
-              }`}
-              title="Đổi giao diện Sáng / Tối"
-            >
-              {dark ? '☀️' : '🌙'}
-            </button>
+  <button
+    type="button"
+    onClick={() => setDark((d) => !d)}
+    className={`group flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-semibold transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg ${
+      dark
+        ? 'border-violet-400/20 bg-violet-500/10 text-amber-300 shadow-violet-500/10 hover:bg-violet-500/20'
+        : 'border-slate-200 bg-white/90 text-slate-700 shadow-slate-200/50 hover:bg-violet-50'
+    }`}
+    title="Đổi giao diện Sáng / Tối"
+  >
+    <span className="transition-transform duration-300 group-hover:rotate-12">
+      {dark ? '☀️' : '🌙'}
+    </span>
+    <span>{dark ? 'Light' : 'Dark'}</span>
+  </button>
 
-            <button
-              onClick={handleSignOut}
-              className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                dark
-                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
-                  : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
-              }`}
-            >
-              Đăng xuất
-            </button>
-          </div>
+  <button
+    onClick={handleSignOut}
+    className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+      dark
+        ? 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+        : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+    }`}
+  >
+    Đăng xuất
+  </button>
+</div>
         </div>
       </header>
 
@@ -1103,7 +1875,7 @@ const taskCompletionPct = tasks.length
         {tab === 'overview' && (
           <div className="mx-auto max-w-5xl space-y-5">
             {/* Hero Welcome */}
-            <section className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 p-6 text-white shadow-2xl shadow-indigo-500/25">
+            <section className="relative overflow-hidden rounded-[2rem] border border-violet-300/15 bg-gradient-to-br from-[#211638] via-[#171326] to-[#101522] p-6 text-white shadow-2xl shadow-violet-950/40">
               <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-white/15 blur-2xl" />
               <div className="pointer-events-none absolute -bottom-16 left-1/3 h-44 w-44 rounded-full bg-cyan-300/20 blur-2xl" />
 
@@ -1120,14 +1892,14 @@ const taskCompletionPct = tasks.length
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:min-w-[290px]">
-                  <div className="rounded-2xl border border-white/15 bg-white/12 p-3.5 backdrop-blur-md">
+                  <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-3.5 shadow-lg shadow-black/10 backdrop-blur-xl transition duration-300 hover:bg-white/[0.12]">
                     <div className="text-[11px] text-white/75">Tuổi hiện tại</div>
                     <div className="mt-1 text-xl font-bold">{ageInfo.years} tuổi</div>
                     <div className="text-[10px] text-white/75">
                       {ageInfo.months} tháng {ageInfo.days} ngày
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/15 bg-white/12 p-3.5 backdrop-blur-md">
+                  <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-3.5 shadow-lg shadow-black/10 backdrop-blur-xl transition duration-300 hover:bg-white/[0.12]">
                     <div className="text-[11px] text-white/75">Sinh nhật còn</div>
                     <div className="mt-1 text-xl font-bold">{ageInfo.daysToBirthday}d 🎂</div>
                     <div className="text-[10px] text-white/75">Đếm ngược</div>
@@ -1142,7 +1914,7 @@ const taskCompletionPct = tasks.length
                 { icon: '📋', label: 'Tổng việc', value: tasks.length, accent: 'from-indigo-500/15 to-violet-500/5' },
                 {
                   icon: '⏳',
-                  label: 'Đang mở',
+                  label: 'Đang Làm',
                   value: tasks.filter((t) => !isTaskDone(t)).length,
                   accent: 'from-amber-500/15 to-orange-500/5',
                 },
@@ -1160,9 +1932,20 @@ const taskCompletionPct = tasks.length
                 },
               ].map((stat) => (
                 <div
-                  key={stat.label}
-                  className={`rounded-3xl border bg-gradient-to-br p-4 transition duration-200 hover:-translate-y-0.5 ${cardSurface} ${stat.accent}`}
-                >
+  key={stat.label}
+  onClick={() => {
+    if (stat.label === 'Tổng việc') {
+      openTaskList('all');
+    } else if (stat.label === 'Đang Làm') {
+      openTaskList('in_progress');
+    } else if (stat.label === 'Hoàn thành') {
+      openTaskList('done');
+    } else if (stat.label === 'Chi tháng này') {
+      setTab('finance');
+    }
+  }}
+  className={`cursor-pointer rounded-3xl border bg-gradient-to-br p-4 transition duration-200 hover:-translate-y-0.5 ${cardSurface} ${stat.accent}`}
+>
                   <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/70 text-lg shadow-sm dark:bg-slate-800/80">
                     {stat.icon}
                   </div>
@@ -1704,6 +2487,106 @@ const taskCompletionPct = tasks.length
 
         {tab === 'stats' && (
           <div className="mx-auto max-w-5xl">
+            <div className={`mb-4 rounded-3xl border p-5 ${cardSurface}`}>
+  <h2 className="mb-4 text-sm font-bold">
+    📊 Báo cáo tài chính tổng hợp
+  </h2>
+
+  <div className="grid grid-cols-2 gap-3">
+    <div className="rounded-2xl bg-emerald-50 p-3">
+      <p className="text-xs text-emerald-700">💰 Tổng thu nhập</p>
+      <p className="mt-1 text-lg font-bold text-emerald-700">
+        ¥{financialReport.totalIncome.toLocaleString('ja-JP')}
+      </p>
+    </div>
+
+    <div className="rounded-2xl bg-rose-50 p-3">
+      <p className="text-xs text-rose-700">💸 Tổng chi tiêu</p>
+      <p className="mt-1 text-lg font-bold text-rose-700">
+        ¥{financialReport.totalExpense.toLocaleString('ja-JP')}
+      </p>
+    </div>
+
+    <div className="rounded-2xl bg-indigo-50 p-3">
+      <p className="text-xs text-indigo-700">🎯 Đã tiết kiệm</p>
+      <p className="mt-1 text-lg font-bold text-indigo-700">
+        ¥{financialReport.totalSaved.toLocaleString('ja-JP')}
+      </p>
+    </div>
+
+    <div className="rounded-2xl bg-amber-50 p-3">
+      <p className="text-xs text-amber-700">📈 Tỷ lệ tiết kiệm</p>
+      <p className="mt-1 text-lg font-bold text-amber-700">
+        {financialReport.savingsRate}%
+      </p>
+    </div>
+  </div>
+
+  <div className="mt-3 rounded-2xl bg-slate-100 p-4">
+    <p className="text-xs text-slate-500">💵 Chênh lệch thu - chi</p>
+    <p className="mt-1 text-xl font-bold text-slate-800">
+      ¥{financialReport.balance.toLocaleString('ja-JP')}
+    </p>
+  </div>
+</div>
+<div className={`mb-4 rounded-2xl border p-4 ${cardSurface}`}>
+  <label className="mb-2 block text-sm font-bold">
+    📅 Chọn tháng thống kê
+  </label>
+
+  <input
+    type="month"
+    value={selectedStatsMonth}
+    onChange={(e) => {
+      setSelectedStatsMonth(e.target.value);
+      setSelectedWeek(null);
+    }}
+    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+  />
+</div>
+
+<div className={`mb-4 rounded-2xl border p-5 ${cardSurface}`}>
+  <h3 className="mb-1 text-sm font-bold">
+    📈 So sánh với tháng trước
+  </h3>
+  <p className="mb-4 text-xs text-slate-500">
+    So sánh tháng {selectedStatsMonth} với tháng {previousMonthKey}
+  </p>
+
+  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div className="rounded-xl bg-slate-500/5 p-3">
+      <p className="text-xs text-slate-500">💰 Thu nhập</p>
+      <p className="mt-1 text-lg font-bold">
+        {incomeChange === null
+          ? 'Chưa có dữ liệu tháng trước'
+          : `${incomeChange > 0 ? '+' : ''}${incomeChange}%`}
+      </p>
+      <p className="mt-1 text-xs text-slate-500">
+        Tháng trước: {profile.currency}{previousMonthIncome.toLocaleString()}
+      </p>
+    </div>
+
+    <div className="rounded-xl bg-slate-500/5 p-3">
+      <p className="text-xs text-slate-500">💸 Chi tiêu</p>
+      <p className={`mt-1 text-lg font-bold ${
+        expenseChange === null
+          ? 'text-slate-500'
+          : expenseChange > 0
+            ? 'text-rose-500'
+            : expenseChange < 0
+              ? 'text-emerald-500'
+              : 'text-slate-500'
+      }`}>
+        {expenseChange === null
+          ? 'Chưa có dữ liệu tháng trước'
+          : `${expenseChange > 0 ? '+' : ''}${expenseChange}%`}
+      </p>
+      <p className="mt-1 text-xs text-slate-500">
+        Tháng trước: {profile.currency}{previousMonthSpend.toLocaleString()}
+      </p>
+    </div>
+  </div>
+</div>
 
 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
   <div className={`rounded-2xl border p-4 ${cardSurface}`}>
@@ -1811,6 +2694,88 @@ const taskCompletionPct = tasks.length
 </div>
 
             <section className={`rounded-3xl border p-5 space-y-5 ${cardSurface}`}>
+              <div className={`mb-4 rounded-2xl border p-5 ${cardSurface}`}>
+  <h3 className="mb-1 text-sm font-bold">
+    📈 Xu hướng tài chính 6 tháng
+  </h3>
+  <p className="mb-5 text-xs text-slate-500">
+    So sánh thu nhập và chi tiêu theo tháng
+  </p>
+<div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+  <div className="rounded-xl bg-emerald-500/10 p-3">
+    <p className="text-xs text-emerald-600">💰 Tổng thu nhập</p>
+    <p className="mt-1 text-lg font-bold text-emerald-600">
+      ¥{sixMonthSummary.income.toLocaleString()}
+    </p>
+  </div>
+
+  <div className="rounded-xl bg-rose-500/10 p-3">
+    <p className="text-xs text-rose-500">💸 Tổng chi tiêu</p>
+    <p className="mt-1 text-lg font-bold text-rose-500">
+      ¥{sixMonthSummary.expense.toLocaleString()}
+    </p>
+  </div>
+
+  <div className="rounded-xl bg-indigo-500/10 p-3">
+    <p className="text-xs text-indigo-600">💎 Số dư</p>
+    <p className={`mt-1 text-lg font-bold ${
+      sixMonthSummary.balance >= 0
+        ? 'text-indigo-600'
+        : 'text-rose-500'
+    }`}>
+      ¥{sixMonthSummary.balance.toLocaleString()}
+    </p>
+  </div>
+</div>
+  <div className="space-y-4">
+    {sixMonthTrend.map((item) => {
+      const maxValue = Math.max(
+        ...sixMonthTrend.map((x) => Math.max(x.income, x.expense)),
+        1
+      );
+
+      return (
+        <div key={item.month}>
+          <p className="mb-2 text-xs font-semibold text-slate-600">
+            {item.month}
+          </p>
+
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="w-16 text-xs text-emerald-600">Thu nhập</span>
+              <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-emerald-500"
+                  style={{
+                    width: `${(item.income / maxValue) * 100}%`,
+                  }}
+                />
+              </div>
+              <span className="w-20 text-right text-xs font-medium">
+                ¥{item.income.toLocaleString()}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="w-16 text-xs text-rose-500">Chi tiêu</span>
+              <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-rose-500"
+                  style={{
+                    width: `${(item.expense / maxValue) * 100}%`,
+                  }}
+                />
+              </div>
+              <span className="w-20 text-right text-xs font-medium">
+                ¥{item.expense.toLocaleString()}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    })}
+  </div>
+</div>
               <h2 className="text-base font-bold tracking-tight">Thống kê chi tiêu tháng</h2>
               <div className="space-y-3">
                 {weekTotals.map((w) => {
@@ -2056,139 +3021,1111 @@ className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-
           </div>
         )}
 
-        {tab === 'finance' && (
-          <div className="mx-auto max-w-5xl space-y-4">
-            <form
-  onSubmit={addIncome}
-  className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}
->
-  <h2 className="text-sm font-bold">💰 Ghi thu nhập</h2>
+{tab === 'finance' && (
+  <div className="mx-auto max-w-5xl space-y-4">
+    {savingsReminders.length > 0 && (
+      <div className={`rounded-2xl border p-4 space-y-3 ${cardSurface}`}>
+        <h2 className="text-sm font-bold">
+          🔔 Nhắc nhở tiết kiệm
+        </h2>
 
-  <input
-    value={incomeForm.title}
-    onChange={(e) =>
-      setIncomeForm((f) => ({ ...f, title: e.target.value }))
-    }
-    placeholder="Nguồn thu nhập"
-    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900"
-  />
-
-  <div className="grid grid-cols-3 gap-2.5">
-    <input
-      type="number"
-      min="1"
-      value={incomeForm.amount}
-      onChange={(e) =>
-        setIncomeForm((f) => ({ ...f, amount: e.target.value }))
-      }
-      placeholder="Số tiền"
-      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-    />
-
-    <input
-      value={incomeForm.category}
-      onChange={(e) =>
-        setIncomeForm((f) => ({ ...f, category: e.target.value }))
-      }
-      placeholder="Danh mục"
-      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-    />
-
-    <input
-      type="date"
-      value={incomeForm.date}
-      onChange={(e) =>
-        setIncomeForm((f) => ({ ...f, date: e.target.value }))
-      }
-      className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-    />
-  </div>
-
-  <button
-    type="submit"
-    className="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-2.5 text-sm font-semibold text-white shadow-lg"
-  >
-    + Thêm thu nhập
-  </button>
-</form>
-            <form onSubmit={addExpense} className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}>
-              <h2 className="text-sm font-bold">Ghi chi tiêu</h2>
-              <input
-                value={expenseForm.title}
-                onChange={(e) => setExpenseForm((f) => ({ ...f, title: e.target.value }))}
-                placeholder="Khoản chi"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
-              />
-              <div className="grid grid-cols-3 gap-2.5">
-                <input
-                  type="number"
-                  value={expenseForm.amount}
-                  onChange={(e) => setExpenseForm((f) => ({ ...f, amount: e.target.value }))}
-                  placeholder="Số tiền"
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-                />
-                <input
-                  value={expenseForm.category}
-                  onChange={(e) => setExpenseForm((f) => ({ ...f, category: e.target.value }))}
-                  placeholder="Danh mục"
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
-                />
-                <input
-                  type="date"
-                  value={expenseForm.date}
-                  onChange={(e) => setExpenseForm((f) => ({ ...f, date: e.target.value }))}
-                  className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-                />
-              </div>
-         
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-gradient-to-r from-slate-900 to-indigo-900 py-2.5 text-sm font-semibold text-white shadow-lg"
-              >
-                Thêm chi tiêu
-              </button>
-            </form>
-<div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
-  <h2 className="mb-3 text-sm font-bold">💰 Lịch sử thu nhập</h2>
-
-  {!Array.isArray(incomes) || incomes.length === 0 ? (
-    <p className="text-xs text-slate-500 py-2">Chưa có khoản thu nhập nào.</p>
-  ) : (
-    (Array.isArray(incomes) ? incomes : []).map((income) => (
-      <div key={income.id} className="flex items-center justify-between py-3 text-xs">
-        <div>
-          <div className="text-sm font-semibold">{income.title}</div>
-          <div className="text-slate-500">
-            {income.category} · {income.received_at}
+        {savingsReminders.map((item) => (
+          <div
+            key={item.id}
+            className={`rounded-xl border p-3 ${
+              item.status === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : item.status === 'danger'
+                ? 'border-rose-200 bg-rose-50 text-rose-700'
+                : item.status === 'warning'
+                ? 'border-amber-200 bg-amber-50 text-amber-700'
+                : 'border-indigo-200 bg-indigo-50 text-indigo-700'
+            }`}
+          >
+            <p className="text-sm font-semibold">{item.title}</p>
+            <p className="mt-1 text-xs">{item.message}</p>
           </div>
-        </div>
-        <span className="text-sm font-bold text-emerald-500">
-          +{profile.currency}{Number(income.amount).toLocaleString()}
-        </span>
+        ))}
       </div>
-    ))
-  )}
-</div>
-            <div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
-              {expenses.length === 0 ? (
-                <p className="text-xs text-slate-500">Chưa có khoản chi nào.</p>
-              ) : (
-                expenses.map((e) => (
-                  <div key={e.id} className="flex items-center justify-between py-3 text-xs">
-                    <div>
-                      <div className="text-sm font-semibold">{e.title}</div>
-                      <div className="text-slate-500">{e.category} · {e.spent_at || e.date}</div>
-                    </div>
-                    <span className="text-sm font-bold text-rose-500">
-                      -{profile.currency}{Number(e.amount).toLocaleString()}
+    )}
+
+    <form
+      onSubmit={editingIncome ? updateIncome : addIncome}
+      className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}
+    >
+      <h2 id="income-form" className="text-sm font-bold">
+  💰 Ghi thu nhập
+</h2>
+
+      <input
+        value={incomeForm.title}
+        onChange={(e) =>
+          setIncomeForm((f) => ({ ...f, title: e.target.value }))
+        }
+        placeholder="Nguồn thu nhập"
+        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900"
+      />
+
+      <div className="grid grid-cols-3 gap-2.5">
+        <input
+          type="number"
+          min="1"
+          value={incomeForm.amount}
+          onChange={(e) =>
+            setIncomeForm((f) => ({ ...f, amount: e.target.value }))
+          }
+          placeholder="Số tiền"
+          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
+        />
+
+        <input
+          value={incomeForm.category}
+          onChange={(e) =>
+            setIncomeForm((f) => ({ ...f, category: e.target.value }))
+          }
+          placeholder="Danh mục"
+          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
+        />
+
+        <input
+          type="date"
+          value={incomeForm.date}
+          onChange={(e) =>
+            setIncomeForm((f) => ({ ...f, date: e.target.value }))
+          }
+          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+        />
+      </div>
+
+      <button
+        type="submit"
+        className="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-2.5 text-sm font-semibold text-white shadow-lg"
+      >
+        {editingIncome ? 'Lưu thay đổi' : '+ Thêm thu nhập'}
+      </button>
+      {editingIncome && (
+  <button
+    type="button"
+    onClick={() => {
+      setEditingIncome(null);
+      setIncomeForm({
+        title: '',
+        amount: '',
+        category: 'Lương',
+        date: todayStr,
+      });
+    }}
+    className="w-full rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-600"
+  >
+    Hủy chỉnh sửa
+  </button>
+)}
+    </form>
+
+    <form
+  onSubmit={editingExpense ? updateExpense : addExpense}
+      className={`rounded-3xl border p-5 space-y-3 ${cardSurface}`}
+    >
+      <h2 id="expense-form" className="text-sm font-bold">
+        Ghi chi tiêu
+      </h2>
+
+      <input
+        value={expenseForm.title}
+        onChange={(e) =>
+          setExpenseForm((f) => ({ ...f, title: e.target.value }))
+        }
+        placeholder="Khoản chi"
+        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500"
+      />
+
+      <div className="grid grid-cols-3 gap-2.5">
+        <input
+          type="number"
+          value={expenseForm.amount}
+          onChange={(e) =>
+            setExpenseForm((f) => ({ ...f, amount: e.target.value }))
+          }
+          placeholder="Số tiền"
+          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
+        />
+
+        <input
+          value={expenseForm.category}
+          onChange={(e) =>
+            setExpenseForm((f) => ({ ...f, category: e.target.value }))
+          }
+          placeholder="Danh mục"
+          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900"
+        />
+
+        <input
+          type="date"
+          value={expenseForm.date}
+          onChange={(e) =>
+            setExpenseForm((f) => ({ ...f, date: e.target.value }))
+          }
+          className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+        />
+      </div>
+
+      <button
+        type="submit"
+        className="w-full rounded-xl bg-gradient-to-r from-slate-900 to-indigo-900 py-2.5 text-sm font-semibold text-white shadow-lg"
+      >
+        {editingExpense ? 'Lưu thay đổi' : '+ Thêm chi tiêu'}
+      </button>
+      {editingExpense && (
+  <button
+    type="button"
+    onClick={() => {
+      setEditingExpense(null);
+      setExpenseForm({
+        title: '',
+        amount: '',
+        category: 'Ăn uống',
+        date: todayStr,
+      });
+    }}
+    className="w-full rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-600"
+  >
+    Hủy chỉnh sửa
+  </button>
+)}
+    </form>
+
+    {/* MỤC TIÊU TIẾT KIỆM */}
+    <div className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-xl bg-indigo-500/10 p-3">
+          <p className="text-xs text-indigo-500">🎯 Tổng mục tiêu</p>
+          <p className="mt-1 text-xl font-bold">
+            {savingsOverview.totalGoals}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-emerald-500/10 p-3">
+          <p className="text-xs text-emerald-600">💰 Đã tiết kiệm</p>
+          <p className="mt-1 text-lg font-bold text-emerald-600">
+            {profile.currency}{savingsOverview.totalSaved.toLocaleString()}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-rose-500/10 p-3">
+          <p className="text-xs text-rose-500">🏁 Tổng cần đạt</p>
+          <p className="mt-1 text-lg font-bold text-rose-500">
+            {profile.currency}{savingsOverview.totalTarget.toLocaleString()}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-violet-500/10 p-3">
+          <p className="text-xs text-violet-500">📈 Hoàn thành chung</p>
+          <p className="mt-1 text-xl font-bold text-violet-600">
+            {savingsOverview.progress}%
+          </p>
+        </div>
+      </div>
+
+      <div className="h-3 overflow-hidden rounded-full bg-slate-200">
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all"
+          style={{ width: `${savingsOverview.progress}%` }}
+        />
+      </div>
+
+      <h2 className="text-sm font-bold">🎯 Mục tiêu tiết kiệm</h2>
+
+      <form onSubmit={addSavingsGoal} className="space-y-3">
+        <input
+          value={savingsForm.title}
+          onChange={(e) =>
+            setSavingsForm((f) => ({ ...f, title: e.target.value }))
+          }
+          placeholder="Ví dụ: Mua xe, du lịch..."
+          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+        />
+
+        <div className="grid grid-cols-2 gap-2">
+          <input
+            type="number"
+            min="1"
+            value={savingsForm.target_amount}
+            onChange={(e) =>
+              setSavingsForm((f) => ({ ...f, target_amount: e.target.value }))
+            }
+            placeholder="Số tiền mục tiêu"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+          />
+
+          <input
+            type="number"
+            min="0"
+            value={savingsForm.saved_amount}
+            onChange={(e) =>
+              setSavingsForm((f) => ({ ...f, saved_amount: e.target.value }))
+            }
+            placeholder="Đã tiết kiệm"
+            className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+          />
+        </div>
+
+        <input
+          type="date"
+          value={savingsForm.deadline}
+          onChange={(e) =>
+            setSavingsForm((f) => ({ ...f, deadline: e.target.value }))
+          }
+          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+        />
+
+        <button
+          type="submit"
+          className="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 py-2.5 text-sm font-semibold text-white"
+        >
+          + Tạo mục tiêu tiết kiệm
+        </button>
+      </form>
+
+      <div className="space-y-3">
+        {savingsGoals.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            Chưa có mục tiêu tiết kiệm nào.
+          </p>
+        ) : (
+          savingsGoals.map((goal) => {
+            const percent = Math.min(
+              100,
+              Math.round(
+                (Number(goal.saved_amount) / Number(goal.target_amount)) * 100
+              )
+            );
+
+            const remainingAmount = Math.max(
+              0,
+              Number(goal.target_amount) - Number(goal.saved_amount)
+            );
+
+            const monthsLeft = goal.deadline
+              ? Math.max(
+                  1,
+                  (new Date(goal.deadline + 'T00:00:00').getFullYear() - new Date().getFullYear()) * 12 +
+                  (new Date(goal.deadline + 'T00:00:00').getMonth() - new Date().getMonth()) +
+                  (new Date(goal.deadline + 'T00:00:00').getDate() > new Date().getDate() ? 1 : 0)
+                )
+              : null;
+
+            const monthlySaving = monthsLeft
+              ? Math.ceil(remainingAmount / monthsLeft)
+              : null;
+
+            const daysLeft = goal.deadline
+              ? Math.ceil(
+                  (new Date(goal.deadline + 'T00:00:00') -
+                    new Date(new Date().toDateString())) /
+                    (1000 * 60 * 60 * 24)
+                )
+              : null;
+
+            const goalStatus =
+              percent >= 100
+                ? 'completed'
+                : daysLeft !== null && daysLeft < 0
+                ? 'overdue'
+                : daysLeft !== null && daysLeft <= 30
+                ? 'urgent'
+                : 'normal';
+
+            return (
+              <div key={goal.id} className="rounded-2xl bg-slate-500/5 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-bold">{goal.title}</p>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditingSavingsGoal({ ...goal })}
+                    className="rounded-lg border border-indigo-200 px-2 py-1 text-xs text-indigo-600 hover:bg-indigo-50"
+                  >
+                    ✏️ Sửa
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    {goalStatus === 'completed' && (
+                      <span className="rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-semibold text-emerald-600">
+                        ✓ Hoàn thành
+                      </span>
+                    )}
+
+                    {goalStatus === 'urgent' && (
+                      <span className="rounded-full bg-amber-500/10 px-2 py-1 text-xs font-semibold text-amber-600">
+                        ⚠ Sắp đến hạn
+                      </span>
+                    )}
+
+                    {goalStatus === 'overdue' && (
+                      <span className="rounded-full bg-rose-500/10 px-2 py-1 text-xs font-semibold text-rose-600">
+                        Quá hạn
+                      </span>
+                    )}
+
+                    <span className="text-sm font-bold text-indigo-500">
+                      {percent}%
                     </span>
                   </div>
-                ))
-              )}
+                </div>
+
+                <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+
+                <div className="mt-2 flex justify-between text-xs text-slate-500">
+                  <span>
+                    {profile.currency}{Number(goal.saved_amount).toLocaleString()}
+                  </span>
+                  <span>
+                    / {profile.currency}{Number(goal.target_amount).toLocaleString()}
+                  </span>
+                </div>
+
+                {editingSavingsGoal?.id === goal.id && (
+                  <form
+                    onSubmit={saveSavingsGoalEdit}
+                    className="mt-3 space-y-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3"
+                  >
+                    <p className="text-sm font-bold text-indigo-900">
+                      ✏️ Chỉnh sửa mục tiêu
+                    </p>
+
+                    <input
+                      type="text"
+                      value={editingSavingsGoal.title}
+                      onChange={(e) =>
+                        setEditingSavingsGoal((prev) => ({
+                          ...prev,
+                          title: e.target.value,
+                        }))
+                      }
+                      placeholder="Tên mục tiêu"
+                      className="w-full rounded-xl border px-3 py-2 text-sm"
+                    />
+
+                    <input
+                      type="number"
+                      min="1"
+                      value={editingSavingsGoal.target_amount}
+                      onChange={(e) =>
+                        setEditingSavingsGoal((prev) => ({
+                          ...prev,
+                          target_amount: e.target.value,
+                        }))
+                      }
+                      placeholder="Số tiền mục tiêu"
+                      className="w-full rounded-xl border px-3 py-2 text-sm"
+                    />
+
+                    <input
+                      type="number"
+                      min="0"
+                      value={editingSavingsGoal.saved_amount}
+                      onChange={(e) =>
+                        setEditingSavingsGoal((prev) => ({
+                          ...prev,
+                          saved_amount: e.target.value,
+                        }))
+                      }
+                      placeholder="Số tiền đã tiết kiệm"
+                      className="w-full rounded-xl border px-3 py-2 text-sm"
+                    />
+
+                    <label className="block text-xs font-medium text-slate-600">
+                      Hạn hoàn thành
+                    </label>
+
+                    <input
+                      type="date"
+                      value={editingSavingsGoal.deadline || ''}
+                      onChange={(e) =>
+                        setEditingSavingsGoal((prev) => ({
+                          ...prev,
+                          deadline: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-xl border px-3 py-2 text-sm"
+                    />
+
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+                      >
+                        Lưu chỉnh sửa
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditingSavingsGoal(null)}
+                        className="rounded-xl border px-4 py-2 text-xs"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="rounded-xl bg-rose-500/10 p-3">
+                    <p className="text-xs text-rose-500">💰 Còn thiếu</p>
+                    <p className="mt-1 text-sm font-bold text-rose-500">
+                      {profile.currency}{remainingAmount.toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-indigo-500/10 p-3">
+                    <p className="text-xs text-indigo-500">🎯 Cần tiết kiệm/tháng</p>
+                    <p className="mt-1 text-sm font-bold text-indigo-500">
+                      {monthlySaving === null
+                        ? 'Chưa đặt hạn'
+                        : `${profile.currency}${monthlySaving.toLocaleString()}`}
+                    </p>
+                  </div>
+                </div>
+
+                {monthsLeft !== null && (
+                  <p className="mt-2 text-xs text-slate-500">
+                    📅 Còn khoảng {monthsLeft} tháng để hoàn thành mục tiêu.
+                  </p>
+                )}
+
+                {goal.deadline && (
+                  <p className="mt-2 text-xs text-slate-500">
+                    📅 Hạn hoàn thành: {goal.deadline}
+                  </p>
+                )}
+
+                <div className="mt-4 space-y-3 rounded-xl border border-slate-200 p-3">
+                  <p className="text-sm font-bold">💰 Giao dịch tiết kiệm</p>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTransactionForm((prev) => ({ ...prev, type: 'deposit' }))
+                      }
+                      className={`flex-1 rounded-xl px-3 py-2 text-xs font-semibold ${
+                        transactionForm.type === 'deposit'
+                          ? 'bg-emerald-600 text-white'
+                          : 'border text-slate-600'
+                      }`}
+                    >
+                      ➕ Nạp tiền
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTransactionForm((prev) => ({ ...prev, type: 'withdraw' }))
+                      }
+                      className={`flex-1 rounded-xl px-3 py-2 text-xs font-semibold ${
+                        transactionForm.type === 'withdraw'
+                          ? 'bg-rose-600 text-white'
+                          : 'border text-slate-600'
+                      }`}
+                    >
+                      ➖ Rút tiền
+                    </button>
+                  </div>
+
+                  <input
+                    type="number"
+                    min="1"
+                    value={transactionForm.amount}
+                    onChange={(e) =>
+                      setTransactionForm((prev) => ({
+                        ...prev,
+                        amount: e.target.value,
+                      }))
+                    }
+                    placeholder="Nhập số tiền"
+                    className="w-full rounded-xl border px-3 py-2 text-sm"
+                  />
+
+                  <input
+                    type="date"
+                    value={transactionForm.transaction_date}
+                    onChange={(e) =>
+                      setTransactionForm((prev) => ({
+                        ...prev,
+                        transaction_date: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border px-3 py-2 text-sm"
+                  />
+
+                  <input
+                    type="text"
+                    value={transactionForm.note}
+                    onChange={(e) =>
+                      setTransactionForm((prev) => ({
+                        ...prev,
+                        note: e.target.value,
+                      }))
+                    }
+                    placeholder="Ghi chú (không bắt buộc)"
+                    className="w-full rounded-xl border px-3 py-2 text-sm"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => addSavingsTransaction(goal)}
+                    className={`w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-white ${
+                      transactionForm.type === 'deposit'
+                        ? 'bg-emerald-600'
+                        : 'bg-rose-600'
+                    }`}
+                  >
+                    {transactionForm.type === 'deposit'
+                      ? 'Xác nhận nạp tiền'
+                      : 'Xác nhận rút tiền'}
+                  </button>
+                </div>
+
+                <div className="mt-4 border-t border-slate-200 pt-3">
+                  <p className="mb-2 text-sm font-bold">
+                    📜 Lịch sử giao dịch
+                  </p>
+
+                  {savingsTransactions.filter(
+                    (item) => item.goal_id === goal.id
+                  ).length === 0 ? (
+                    <p className="text-xs text-slate-400">
+                      Chưa có giao dịch nào.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {savingsTransactions
+                        .filter((item) => item.goal_id === goal.id)
+                        .map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-3 rounded-xl bg-slate-500/5 p-3"
+                          >
+                            <div>
+                              <p className={`text-xs font-bold ${
+                                item.type === 'deposit'
+                                  ? 'text-emerald-600'
+                                  : 'text-rose-600'
+                              }`}>
+                                {item.type === 'deposit' ? '➕ Nạp tiền' : '➖ Rút tiền'}
+                              </p>
+
+                              <p className="mt-1 text-xs text-slate-500">
+                                {item.transaction_date}
+                              </p>
+
+                              {item.note && (
+                                <p className="mt-1 text-xs text-slate-400">
+                                  {item.note}
+                                </p>
+                              )}
+                            </div>
+
+                            <p className={`text-sm font-bold ${
+                              item.type === 'deposit'
+                                ? 'text-emerald-600'
+                                : 'text-rose-600'
+                            }`}>
+                              {item.type === 'deposit' ? '+' : '-'}
+                              {profile.currency}{Number(item.amount).toLocaleString()}
+                            </p>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 flex gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max={goal.target_amount}
+                    defaultValue={goal.saved_amount}
+                    id={`saving-${goal.id}`}
+                    placeholder="Số tiền đã tiết kiệm"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const input = document.getElementById(`saving-${goal.id}`);
+                      updateSavingsGoal(goal, input.value);
+                    }}
+                    className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white"
+                  >
+                    Cập nhật
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Bạn có chắc muốn xóa mục tiêu "${goal.title}" không?`)) {
+                        deleteSavingsGoal(goal);
+                      }
+                    }}
+                    className="rounded-xl bg-rose-500 px-3 py-2 text-xs font-semibold text-white"
+                  >
+                    🗑️ Xóa
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+
+    <div className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+      <div>
+        <h2 className="text-sm font-bold">📈 Tăng trưởng tiết kiệm</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Nạp và rút tiền trong 6 tháng gần nhất
+        </p>
+      </div>
+
+      {savingsMonthlyTrend.map((item) => {
+        const maxValue = Math.max(
+          1,
+          ...savingsMonthlyTrend.map((month) =>
+            Math.max(month.deposits, month.withdrawals)
+          )
+        );
+
+        return (
+          <div key={item.month} className="space-y-2">
+            <div className="flex justify-between text-xs">
+              <span className="font-semibold">{item.month}</span>
+              <span className="text-slate-500">
+                Cân đối: {item.net.toLocaleString('ja-JP')} ¥
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-emerald-500"
+                  style={{
+                    width: `${(item.deposits / maxValue) * 100}%`,
+                  }}
+                />
+              </div>
+
+              <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-rose-500"
+                  style={{
+                    width: `${(item.withdrawals / maxValue) * 100}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-between text-xs">
+              <span className="text-emerald-600">
+                +¥{item.deposits.toLocaleString('ja-JP')}
+              </span>
+              <span className="text-rose-500">
+                -¥{item.withdrawals.toLocaleString('ja-JP')}
+              </span>
             </div>
           </div>
-        )}
+        );
+      })}
 
+      <div className="flex gap-4 text-xs text-slate-500">
+        <span>🟢 Tiền nạp</span>
+        <span>🔴 Tiền rút</span>
+      </div>
+    </div>
+
+    <div className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+      <div>
+        <h2 className="text-sm font-bold">🎯 Ngân sách hàng tháng</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Đặt giới hạn chi tiêu cho từng danh mục
+        </p>
+
+        <div className="mt-3">
+          <label className="mb-1 block text-xs font-semibold text-slate-500">
+            📅 Xem ngân sách tháng
+          </label>
+
+          <input
+            type="month"
+            value={selectedBudgetMonth}
+            onChange={(e) => {
+              setSelectedBudgetMonth(e.target.value);
+              setBudgetForm((prev) => ({
+                ...prev,
+                budget_month: `${e.target.value}-01`,
+              }));
+            }}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+          />
+
+          <form onSubmit={addBudget} className="space-y-3">
+            <select
+              value={budgetForm.category}
+              onChange={(e) =>
+                setBudgetForm((prev) => ({
+                  ...prev,
+                  category: e.target.value,
+                }))
+              }
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+            >
+              <option value="Ăn uống">Ăn uống</option>
+              <option value="Đi lại">Đi lại</option>
+              <option value="Mua sắm">Mua sắm</option>
+              <option value="Nhà ở">Nhà ở</option>
+              <option value="Giải trí">Giải trí</option>
+              <option value="Khác">Khác</option>
+            </select>
+
+            <input
+              type="number"
+              min="1"
+              value={budgetForm.monthly_limit}
+              onChange={(e) =>
+                setBudgetForm((prev) => ({
+                  ...prev,
+                  monthly_limit: e.target.value,
+                }))
+              }
+              placeholder="Ngân sách (¥)"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+            />
+
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white"
+            >
+              + Lưu ngân sách
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {budgetStats.length > 0 && (
+        <div className="space-y-3 border-t border-slate-500/10 pt-4">
+          <h3 className="text-sm font-bold">📊 Theo dõi ngân sách tháng này</h3>
+
+          {budgetStats.map((budget) => (
+            <div
+              key={budget.id}
+              className="space-y-2 rounded-xl border border-slate-500/10 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold">{budget.category}</span>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingBudget({ ...budget })}
+                    className="rounded-lg border border-indigo-200 px-2 py-1 text-xs text-indigo-600"
+                  >
+                    ✏️ Sửa
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => deleteBudget(budget)}
+                    className="rounded-lg border border-rose-200 px-2 py-1 text-xs text-rose-600"
+                  >
+                    🗑️ Xóa
+                  </button>
+                </div>
+
+                <span className={`text-xs font-bold ${
+                  budget.warning === 'danger'
+                    ? 'text-rose-500'
+                    : budget.warning === 'warning'
+                    ? 'text-amber-500'
+                    : 'text-emerald-600'
+                }`}>
+                  {budget.percent}%
+                </span>
+              </div>
+
+              {editingBudget?.id === budget.id && (
+                <form
+                  onSubmit={saveBudgetEdit}
+                  className="space-y-2 rounded-xl bg-indigo-50 p-3"
+                >
+                  <p className="text-sm font-bold text-indigo-700">
+                    ✏️ Chỉnh sửa ngân sách
+                  </p>
+
+                  <select
+                    value={editingBudget.category}
+                    onChange={(e) =>
+                      setEditingBudget((prev) => ({
+                        ...prev,
+                        category: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="Ăn uống">Ăn uống</option>
+                    <option value="Đi lại">Đi lại</option>
+                    <option value="Mua sắm">Mua sắm</option>
+                    <option value="Nhà ở">Nhà ở</option>
+                    <option value="Giải trí">Giải trí</option>
+                    <option value="Khác">Khác</option>
+                  </select>
+
+                  <input
+                    type="number"
+                    min="1"
+                    value={editingBudget.monthly_limit}
+                    onChange={(e) =>
+                      setEditingBudget((prev) => ({
+                        ...prev,
+                        monthly_limit: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      Lưu thay đổi
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setEditingBudget(null)}
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full ${
+                    budget.warning === 'danger'
+                      ? 'bg-rose-500'
+                      : budget.warning === 'warning'
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.min(100, budget.percent)}%` }}
+                />
+              </div>
+
+              <div className="flex justify-between text-xs text-slate-500">
+                <span>Đã chi: ¥{budget.spent.toLocaleString('ja-JP')}</span>
+                <span>Ngân sách: ¥{Number(budget.monthly_limit).toLocaleString('ja-JP')}</span>
+              </div>
+
+              {budget.warning === 'danger' ? (
+                <p className="text-xs font-semibold text-rose-500">
+                  ⚠️ Đã vượt ngân sách!
+                </p>
+              ) : budget.warning === 'warning' ? (
+                <p className="text-xs font-semibold text-amber-500">
+                  ⚠️ Bạn đã sử dụng ít nhất 80% ngân sách.
+                </p>
+              ) : (
+                <p className="text-xs text-emerald-600">
+                  Còn lại: ¥{budget.remaining.toLocaleString('ja-JP')}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <div className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
+      <div>
+        <h2 className="text-sm font-bold">📊 Ngân sách vs Chi tiêu</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Tổng quan ngân sách tháng hiện tại
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-indigo-500/10 p-3">
+          <p className="text-xs text-slate-500">Tổng ngân sách</p>
+          <p className="mt-1 text-lg font-bold text-indigo-500">
+            ¥{budgetOverview.totalBudget.toLocaleString('ja-JP')}
+          </p>
+        </div>
+
+        <div className="rounded-2xl bg-rose-500/10 p-3">
+          <p className="text-xs text-slate-500">Đã chi tiêu</p>
+          <p className="mt-1 text-lg font-bold text-rose-500">
+            ¥{budgetOverview.totalSpent.toLocaleString('ja-JP')}
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex justify-between text-xs">
+          <span className="font-semibold">Mức sử dụng ngân sách</span>
+          <span className="font-bold">{budgetOverview.percent}%</span>
+        </div>
+
+        <div className="h-3 overflow-hidden rounded-full bg-slate-200">
+          <div
+            className={`h-full rounded-full ${
+              budgetOverview.percent >= 100
+                ? 'bg-rose-500'
+                : budgetOverview.percent >= 80
+                ? 'bg-amber-500'
+                : 'bg-emerald-500'
+            }`}
+            style={{
+              width: `${Math.min(100, budgetOverview.percent)}%`,
+            }}
+          />
+        </div>
+
+        <div className="flex justify-between text-xs text-slate-500">
+          <span>
+            {budgetOverview.remaining >= 0 ? 'Còn lại' : 'Vượt ngân sách'}
+          </span>
+          <span className="font-semibold">
+            ¥{Math.abs(budgetOverview.remaining).toLocaleString('ja-JP')}
+          </span>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {budgetStats.map((budget) => (
+          <div key={budget.id}>
+            <div className="mb-1 flex justify-between text-xs">
+              <span className="font-medium">{budget.category}</span>
+              <span className="text-slate-500">
+                ¥{budget.spent.toLocaleString('ja-JP')} / ¥{Number(budget.monthly_limit).toLocaleString('ja-JP')}
+              </span>
+            </div>
+
+            <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+              <div
+                className={`h-full rounded-full ${
+                  budget.warning === 'danger'
+                    ? 'bg-rose-500'
+                    : budget.warning === 'warning'
+                    ? 'bg-amber-500'
+                    : 'bg-indigo-500'
+                }`}
+                style={{ width: `${Math.min(100, budget.percent)}%` }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
+      <h2 className="mb-3 text-sm font-bold">💰 Lịch sử thu nhập</h2>
+
+      {!Array.isArray(incomes) || incomes.length === 0 ? (
+        <p className="text-xs text-slate-500 py-2">Chưa có khoản thu nhập nào.</p>
+      ) : (
+        (Array.isArray(incomes) ? incomes : []).map((income) => (
+  <div key={income.id} className="flex items-center justify-between gap-3 py-3 text-xs">
+    <div className="min-w-0">
+      <div className="text-sm font-semibold">{income.title}</div>
+      <div className="text-slate-500">
+        {income.category} · {income.received_at}
+      </div>
+    </div>
+
+    <div className="flex shrink-0 items-center gap-3">
+      <span className="text-sm font-bold text-emerald-500">
+        +{profile.currency}{Number(income.amount).toLocaleString()}
+      </span>
+
+      <button
+        type="button"
+        onClick={() => {
+          setEditingIncome(income);
+                    setIncomeForm({
+            title: income.title || '',
+            amount: String(income.amount || ''),
+            category: income.category || 'Lương',
+            date: income.received_at || todayStr,
+          });
+
+          document.getElementById('income-form')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+          });
+        }}
+        className="rounded-lg border border-indigo-500/30 px-2 py-1 font-semibold text-indigo-500"
+      >
+        ✏️ Sửa
+      </button>
+    </div>
+  </div>
+))
+      )}
+    </div>
+
+    <div className={`rounded-3xl border p-5 divide-y divide-slate-500/10 ${cardSurface}`}>
+      {expenses.length === 0 ? (
+        <p className="text-xs text-slate-500">Chưa có khoản chi nào.</p>
+      ) : (
+        expenses.map((e) => (
+  <div key={e.id} className="flex items-center justify-between gap-3 py-3 text-xs">
+    <div className="min-w-0">
+      <div className="text-sm font-semibold">{e.title}</div>
+      <div className="text-slate-500">
+        {e.category} · {e.spent_at || e.date}
+      </div>
+    </div>
+
+    <div className="flex shrink-0 items-center gap-3">
+      <span className="text-sm font-bold text-rose-500">
+        -{profile.currency}{Number(e.amount).toLocaleString()}
+      </span>
+
+      <button
+        type="button"
+        onClick={() => {
+          setEditingExpense(e);
+          setExpenseForm({
+            title: e.title || '',
+            amount: String(e.amount || ''),
+            category: e.category || 'Ăn uống',
+            date: e.spent_at || e.date || todayStr,
+          });
+          document.getElementById('expense-form')?.scrollIntoView({
+          behavior: 'smooth',
+           block: 'center',
+         });
+        }}
+        className="rounded-lg border border-indigo-500/30 px-2 py-1 font-semibold text-indigo-500"
+      >
+        ✏️ Sửa
+      </button>
+    </div>
+  </div>
+))
+      )}
+    </div>
+  </div>
+)}
         {tab === 'schedule' && (
           <div className="mx-auto max-w-5xl space-y-4">
             <section className={`rounded-3xl border p-5 space-y-4 ${cardSurface}`}>
@@ -2404,8 +4341,8 @@ className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-
         <nav
           className={`pointer-events-auto grid w-full max-w-md grid-cols-5 gap-1 rounded-3xl border p-1.5 shadow-2xl backdrop-blur-2xl ${
             dark
-              ? 'border-slate-700/70 bg-slate-900/80 shadow-black/50'
-              : 'border-white/80 bg-white/80 shadow-slate-300/60'
+            ? 'border-white/[0.09] bg-[#111522]/95 shadow-black/60'
+            : 'border-white/80 bg-white/85 shadow-slate-300/60'
           }`}
         >
           {NAV_ITEMS.map((item) => {
@@ -2414,12 +4351,14 @@ className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs text-
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`flex flex-col items-center justify-center rounded-2xl py-2 text-[10px] font-semibold transition ${
+                className={`flex flex-col items-center justify-center rounded-2xl py-2 text-[10px] font-semibold transition-all duration-300 hover:-translate-y-0.5 active:scale-95 ${
                   active
-                    ? 'bg-gradient-to-br from-indigo-600 to-fuchsia-600 text-white shadow-md shadow-indigo-500/25'
-                    : dark
-                    ? 'text-slate-400 hover:text-slate-200'
-                    : 'text-slate-500 hover:text-slate-900'
+                ? dark
+                ? 'bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-white shadow-lg shadow-violet-500/30 ring-1 ring-white/15'
+                : 'bg-gradient-to-br from-indigo-600 to-fuchsia-600 text-white shadow-md shadow-indigo-500/25'
+                : dark
+                ? 'text-slate-500 hover:bg-white/[0.05] hover:text-violet-200'
+                 : 'text-slate-500 hover:bg-violet-50 hover:text-slate-900'
                 }`}
               >
                 <span className="text-sm leading-none">{item.icon}</span>
