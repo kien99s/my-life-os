@@ -8,3 +8,14 @@ createRoot(document.getElementById('root')).render(
     <App />
   </StrictMode>,
 )
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js')
+      .then((registration) => {
+        console.log('KIÊN CT Service Worker registered:', registration.scope);
+      })
+      .catch((error) => {
+        console.error('KIÊN CT Service Worker registration failed:', error);
+      });
+  });
+}

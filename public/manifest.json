@@ -3,11 +3,22 @@
   "id": "/",
   "name": "KIÊN CT",
   "short_name": "KIÊN CT",
-  "description": "Personal Life Operating System",
+  "description": "Your Personal Life Operating System",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
   "background_color": "#090a10",
   "theme_color": "#090a10",
+  "categories": [
+    "productivity",
+    "lifestyle",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "/icon-192.png",
