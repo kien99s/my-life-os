@@ -1820,15 +1820,19 @@ const taskCompletionPct = tasks.length
       >
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/20 bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-sm font-bold text-white shadow-xl shadow-violet-500/30 ring-1 ring-violet-400/20">
-                 {(profile.name || 'K').slice(0, 1).toUpperCase()}
-          </div>
+           <div className="h-11 w-11 overflow-hidden rounded-2xl border border-amber-300/30 shadow-xl shadow-violet-500/30 ring-1 ring-violet-400/20">
+               <img
+                 src="/icon-192.png"
+                 alt="KIÊN CT"
+                   className="h-full w-full object-cover"
+              />
+             </div>
             <div>
               <div className="text-base font-bold tracking-tight">
               KIÊN <span className="text-violet-400">CT</span>
              </div>
               <div className={`text-[11px] ${dark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Personal Workspace · {profile.name}
+                Personal Workspace
               </div>
             </div>
           </div>
