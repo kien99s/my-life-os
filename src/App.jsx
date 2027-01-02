@@ -113,6 +113,15 @@ const NAV_ITEMS = [
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [splashMinimumDone, setSplashMinimumDone] = useState(false);
+
+useEffect(() => {
+  const timer = setTimeout(() => {
+    setSplashMinimumDone(true);
+  }, 2500);
+
+  return () => clearTimeout(timer);
+}, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
@@ -1740,16 +1749,50 @@ const updateExpense = async (e) => {
     ? 'bg-[#111522]/90 border-white/[0.08] shadow-[0_18px_50px_rgba(0,0,0,0.35)] backdrop-blur-2xl'
     : 'bg-white/85 border-white/80 shadow-lg shadow-slate-200/60 ring-1 ring-slate-200/60 backdrop-blur-xl';
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-200">
-        <div className="flex items-center gap-3 text-sm font-medium">
-          <span className="h-2.5 w-2.5 animate-ping rounded-full bg-indigo-400" />
-          Đang khởi tạo không gian làm việc...
+  
+if (authLoading || !splashMinimumDone) {
+  return (
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#090a10] text-white">
+
+      {/* Background Glow */}
+      <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-violet-600/20 blur-[100px]" />
+      <div className="pointer-events-none absolute -bottom-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-fuchsia-600/15 blur-[100px]" />
+
+      {/* Splash Content */}
+      <div className="relative z-10 flex flex-col items-center">
+
+        {/* Logo */}
+        <div className="flex h-24 w-24 animate-pulse items-center justify-center rounded-[2rem] border border-violet-300/20 bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-4xl font-black shadow-2xl shadow-violet-500/30">
+          K
         </div>
+
+        {/* Brand */}
+        <h1 className="mt-7 text-3xl font-black tracking-[0.25em]">
+          KIÊN <span className="text-violet-400">CT</span>
+        </h1>
+
+        <p className="mt-2 text-xs tracking-[0.3em] text-slate-400">
+          YOUR PERSONAL LIFE OS
+        </p>
+
+        {/* Loading */}
+        <div className="mt-12 flex items-center gap-3">
+          <span className="h-2 w-2 animate-ping rounded-full bg-violet-400" />
+          <span className="text-xs font-medium tracking-wider text-slate-400">
+            ĐANG KHỞI TẠO KHÔNG GIAN...
+          </span>
+        </div>
+
+        {/* Loading Line */}
+        <div className="mt-5 h-1 w-36 overflow-hidden rounded-full bg-white/10">
+          <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500" />
+        </div>
+
       </div>
-    );
-  }
+    </div>
+  );
+}
+
 
   if (!session) {
     return (
