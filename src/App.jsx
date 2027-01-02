@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './lib/supabase';
+import './App.css';
 
 const STORAGE_KEYS = {
   profile: 'lifeos_profile_v1',
@@ -1750,45 +1751,69 @@ const updateExpense = async (e) => {
     : 'bg-white/85 border-white/80 shadow-lg shadow-slate-200/60 ring-1 ring-slate-200/60 backdrop-blur-xl';
 
   
+
 if (authLoading || !splashMinimumDone) {
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#090a10] text-white">
+    <div className="splash-screen relative flex min-h-screen min-h-[100svh] w-full flex-col items-center justify-center overflow-hidden bg-[#070510] text-white">
 
-      {/* Background Glow */}
-      <div className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-violet-600/20 blur-[100px]" />
-      <div className="pointer-events-none absolute -bottom-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-fuchsia-600/15 blur-[100px]" />
+      {/* Cosmic Background */}
+     <div className="splash-stars pointer-events-none absolute -inset-1/2" />
 
-      {/* Splash Content */}
-      <div className="relative z-10 flex flex-col items-center">
+      {/* Purple Glow */}
+      <div className="splash-glow pointer-events-none absolute left-1/2 top-[30%] h-[450px] w-[450px] -translate-x-1/2 rounded-full" />
 
-        {/* Logo */}
-        <div className="flex h-24 w-24 animate-pulse items-center justify-center rounded-[2rem] border border-violet-300/20 bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-4xl font-black shadow-2xl shadow-violet-500/30">
-          K
+      {/* Rotating Halo */}
+      <div className="splash-orbit pointer-events-none absolute left-1/2 top-[30%] h-[380px] w-[380px] -translate-x-1/2 rounded-full border border-violet-500/30" />
+
+      {/* Main Content */}
+      <div className="relative z-10 flex w-full flex-col items-center px-5">
+
+        {/* Royal Cat */}
+        <div className="relative flex items-center justify-center">
+          <img
+  src="/splash-cat.png"
+  alt="KIÊN CT Royal Cat"
+  className="splash-cat h-[43svh] max-h-[440px] w-auto max-w-[90vw] object-contain"
+/>
         </div>
 
         {/* Brand */}
-        <h1 className="mt-7 text-3xl font-black tracking-[0.25em]">
-          KIÊN <span className="text-violet-400">CT</span>
-        </h1>
+        <div className="mt-2 text-center">
+          <h1 className="text-5xl font-black tracking-wider">
+            KIÊN <span className="text-violet-400">CT</span>
+          </h1>
 
-        <p className="mt-2 text-xs tracking-[0.3em] text-slate-400">
-          YOUR PERSONAL LIFE OS
-        </p>
+          <div className="mx-auto mt-2 h-[2px] w-52 bg-gradient-to-r from-transparent via-amber-400 to-transparent" />
+
+          <p className="mt-3 text-[11px] tracking-[0.4em] text-violet-200">
+            YOUR PERSONAL LIFE OS
+          </p>
+        </div>
 
         {/* Loading */}
-        <div className="mt-12 flex items-center gap-3">
-          <span className="h-2 w-2 animate-ping rounded-full bg-violet-400" />
-          <span className="text-xs font-medium tracking-wider text-slate-400">
-            ĐANG KHỞI TẠO KHÔNG GIAN...
-          </span>
+        <div className="mt-10 w-full max-w-[300px]">
+
+          <div className="mb-3 flex items-center justify-center gap-3">
+            <span className="animate-pulse text-sm font-semibold tracking-[0.25em] text-violet-300">
+              ✦ ĐANG KHỞI TẠO ✦
+            </span>
+          </div>
+
+          <div className="splash-progress-track h-3 overflow-hidden rounded-full border border-violet-400/40 bg-violet-950/70 p-[2px]">
+            <div className="splash-progress-fill h-full rounded-full" />
+          </div>
+
+          <p className="mt-3 text-center text-[10px] tracking-[0.3em] text-violet-300/60">
+            PREPARING YOUR WORKSPACE
+          </p>
         </div>
 
-        {/* Loading Line */}
-        <div className="mt-5 h-1 w-36 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500" />
-        </div>
+        {/* Footer */}
+        <p className="mt-10 text-center text-xs italic text-violet-200/70">
+          Cùng KIÊN CT kiến tạo cuộc sống tốt đẹp hơn 💜
+        </p>
 
-      </div>
+         </div>
     </div>
   );
 }
